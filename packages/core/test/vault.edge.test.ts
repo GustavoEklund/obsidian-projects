@@ -137,7 +137,7 @@ describe('loadBoardConfig', () => {
     );
     const config = await loadBoardConfig(root);
     expect(config).toEqual<BoardConfig>({
-      prefix: 'WEB',
+      projects: [{ prefix: 'WEB', name: 'WEB' }],
       folder: 'Work/Board',
       me: 'Ana',
       hideDoneAfterDays: 14,
@@ -151,9 +151,9 @@ describe('loadBoardConfig', () => {
 
   it('tolerates a BOM and CRLF in the data file only if it is still valid JSON (otherwise defaults)', async () => {
     await writeData(root, `{\r\n  "board": { "prefix": "CRLF" }\r\n}\r\n`);
-    expect((await loadBoardConfig(root)).prefix).toBe('CRLF');
+    expect((await loadBoardConfig(root)).projects[0]!.prefix).toBe('CRLF');
     await writeData(root, `﻿{ "board": { "prefix": "BOM" } }`);
-    expect((await loadBoardConfig(root)).prefix).toBe(DEFAULT_CONFIG.prefix);
+    expect((await loadBoardConfig(root)).projects).toEqual(DEFAULT_CONFIG.projects);
   });
 });
 
@@ -189,13 +189,13 @@ describe('saveBoardConfig', () => {
     const data = JSON.parse(await readFile(path.join(root, PLUGIN_DATA_PATH), 'utf8')) as Record<string, unknown>;
     expect(data.version).toBe(1);
     expect(data.ui).toEqual({ drawerWidth: 480 });
-    expect((data.board as BoardConfig).prefix).toBe('NEW');
+    expect((data.board as BoardConfig).projects[0]!.prefix).toBe('NEW');
   });
 
   it('replaces a corrupt data file instead of failing', async () => {
     await writeData(root, '{ not json');
     await saveBoardConfig(root, normalizeConfig({ prefix: 'FIX' }));
-    expect((await loadBoardConfig(root)).prefix).toBe('FIX');
+    expect((await loadBoardConfig(root)).projects[0]!.prefix).toBe('FIX');
   });
 
   it('round-trips: loading what was saved gives the same normalized config', async () => {

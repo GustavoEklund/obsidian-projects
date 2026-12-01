@@ -3,10 +3,16 @@ import {
   columnById,
   displayColumn,
   isDoneStatus,
+  isMultiProject,
   isValidPrefix,
+  cardFolders,
+  keyPrefix,
   normalizeConfig,
   normalizeFolder,
+  projectFolder,
+  projectOf,
   resolveColumn,
+  resolveProject,
   slugifyColumnId,
 } from '@oprojects/core';
 import { chance, int, pick, rng, type Case, type FixtureFile, type Random } from './lib';
@@ -101,6 +107,33 @@ function rawColumn(r: Random): unknown {
   return column;
 }
 
+const EMOJIS = ['🌐', '🚀', '👨‍👩‍👧‍👦', '🇧🇷', '❤️', ' 🌐 ', '', ' ', 'ab', '1'.repeat(12), '1'.repeat(13), '日本', 'é'];
+const COLORS = ['#0072b2', '#0072B2', '#fff', '#12345g', 'red', '', ' #0072b2 ', '0072b2', '#0072b2ff', '#E69F00'];
+const PATTERNS = ['dots', 'grid', 'hexagons', 'Dots', 'plaid', '', ' dots ', 'stripes'];
+
+function rawProject(r: Random): unknown {
+  if (chance(r, 0.1)) return junk(r);
+  const project: Record<string, unknown> = {};
+  if (chance(r, 0.9))
+    project.prefix = chance(r, 0.7)
+      ? padded(r, pick(r, ['WEB', 'web', 'API', 'OPS', 'A', '1AB', 'A B', 'TOOLONGPREFIX', 'x9', 'ß', '']))
+      : junk(r);
+  if (chance(r, 0.7))
+    project.name = chance(r, 0.7) ? padded(r, pick(r, ['Website', 'Public API', ' Zoë ', 'Café', '', ' '])) : junk(r);
+  if (chance(r, 0.5)) project.emoji = chance(r, 0.8) ? pick(r, EMOJIS) : junk(r);
+  if (chance(r, 0.5)) project.color = chance(r, 0.8) ? pick(r, COLORS) : junk(r);
+  if (chance(r, 0.5)) project.pattern = chance(r, 0.8) ? pick(r, PATTERNS) : junk(r);
+  if (chance(r, 0.4))
+    project.folder = chance(r, 0.75)
+      ? padded(
+          r,
+          pick(r, ['Cards', 'Work/Web', '/Work\\Api/', 'Cards/sub', 'Cards/sub/deep', '../..', '', ' ', 'Zoë/Ünï']),
+        )
+      : junk(r);
+  if (chance(r, 0.05)) project.extra = junk(r);
+  return project;
+}
+
 function rawConfig(r: Random): unknown {
   if (chance(r, 0.06)) return junk(r);
   const config: Record<string, unknown> = {};
@@ -130,6 +163,7 @@ function rawConfig(r: Random): unknown {
       ? padded(r, pick(r, ['OP', 'web', 'WEB', 'A', '1AB', 'A B', 'TOOLONGPREFIX', 'ABCDEFGHIJ', 'x9', 'ß', '']))
       : junk(r),
   );
+  maybe('projects', 0.55, () => (chance(r, 0.9) ? Array.from({ length: int(r, 0, 4) }, () => rawProject(r)) : junk(r)));
   maybe('columns', 0.8, () => (chance(r, 0.9) ? Array.from({ length: int(r, 0, 6) }, () => rawColumn(r)) : junk(r)));
   maybe('hideDoneAfterDays', 0.6, () => (chance(r, 0.6) ? pick(r, [0, 1, 7, 14, 7.9, -1, 365, 1e5]) : junk(r)));
   maybe('me', 0.6, () => (chance(r, 0.6) ? padded(r, pick(r, ['Ana', 'Zoë', ' Bruno ', ''])) : junk(r)));
@@ -236,6 +270,23 @@ export function generate(): FixtureFile {
     {},
     { prefix: 'web' },
     { prefix: '  web  ' },
+    {
+      projects: [
+        { prefix: 'web', name: ' Website ', emoji: ' 🌐 ', color: '#0072B2', pattern: 'grid' },
+        { prefix: 'API' },
+      ],
+    },
+    { projects: [{ prefix: 'WEB' }, { prefix: 'web', name: 'Again' }, null, 3, { name: 'No key' }] },
+    {
+      projects: [
+        { prefix: 'WEB', folder: '/Repos/web/docs/board/' },
+        { prefix: 'API', folder: 'Cards/api' },
+        { prefix: 'OPS', folder: '' },
+      ],
+    },
+    { projects: [], prefix: 'old' },
+    { projects: 'nope', prefix: 'old' },
+    { projects: [{ prefix: 'bad key' }], prefix: 'old' },
     { folder: '/Work\\Board/' },
     { hideDoneAfterDays: 7.9 },
     { hideDoneAfterDays: 0 },
@@ -312,9 +363,111 @@ export function generate(): FixtureFile {
     });
   });
 
+  // --- project helpers ---------------------------------------------------------------------------------------------
+  const projectBoards = [
+    {},
+    { prefix: 'WEB' },
+    { projects: [{ prefix: 'WEB', name: 'Website' }, { prefix: 'API', name: 'Café API' }, { prefix: 'OPS' }] },
+  ];
+  const keys = [
+    'WEB-1',
+    'API-12',
+    'OPS-3',
+    'OP-1',
+    'web-1',
+    'WEB-',
+    'WEB',
+    '',
+    'not a key',
+    'WEB-1x',
+    'A-1',
+    'ABCDEFGHIJK-1',
+  ];
+  const projectNames = [
+    'web',
+    ' WEB ',
+    'website',
+    'CAFÉ api',
+    'cafe api',
+    'api',
+    'OPS',
+    'ops',
+    'nope',
+    '',
+    ' ',
+    'Website ',
+  ];
+  projectBoards.forEach((raw, b) => {
+    const config = normalizeConfig(raw);
+    cases.push({ id: `project:multi:${b}`, input: { raw }, expected: isMultiProject(config) });
+    keys.forEach((key, n) => {
+      cases.push({ id: `project:prefix:${b}:${n}`, input: { raw, key }, expected: keyPrefix(key) ?? null });
+      cases.push({ id: `project:of:${b}:${n}`, input: { raw, key }, expected: projectOf(config, key) ?? null });
+    });
+    projectNames.forEach((needle, n) =>
+      cases.push({
+        id: `project:resolve:${b}:${n}`,
+        input: { raw, needle },
+        expected: resolveProject(config, needle) ?? null,
+      }),
+    );
+  });
+
+  // --- where the cards live ------------------------------------------------------------------------------------------
+  const folderBoards: unknown[] = [
+    {},
+    { folder: 'Work' },
+    { projects: [{ prefix: 'WEB', folder: 'Work/Web' }, { prefix: 'API' }] },
+    {
+      folder: 'Cards',
+      projects: [
+        { prefix: 'WEB', folder: 'Cards/web' },
+        { prefix: 'API', folder: 'Cards' },
+      ],
+    },
+    {
+      folder: 'Cards',
+      projects: [
+        { prefix: 'WEB', folder: 'Cards/web' },
+        { prefix: 'API', folder: 'Cards/web/deep' },
+      ],
+    },
+    {
+      folder: 'Cards',
+      projects: [
+        { prefix: 'WEB', folder: 'Cardsx' },
+        { prefix: 'API', folder: 'Cards' },
+      ],
+    },
+    {
+      folder: 'A',
+      projects: [
+        { prefix: 'WEB', folder: 'B' },
+        { prefix: 'API', folder: 'B' },
+        { prefix: 'OPS', folder: 'C/d' },
+      ],
+    },
+  ];
+  folderBoards.forEach((raw, b) => {
+    const config = normalizeConfig(raw);
+    cases.push({ id: `folders:all:${b}`, input: { raw }, expected: cardFolders(config) });
+    config.projects.forEach((project, n) =>
+      cases.push({
+        id: `folders:of:${b}:${n}`,
+        input: { raw, prefix: project.prefix },
+        expected: projectFolder(config, project),
+      }),
+    );
+  });
+  for (let i = 0; i < 80; i++) {
+    const raw = rawConfig(r);
+    const config = normalizeConfig(raw);
+    cases.push({ id: `folders:all:random:${i}`, input: { raw }, expected: cardFolders(config) });
+  }
+
   return {
     description:
-      'normalizeConfig and its helpers: tolerant parsing of a hand-edited settings object, column lookups, prefix/folder/slug rules.',
+      'normalizeConfig and its helpers: tolerant parsing of a hand-edited settings object, projects (and where their cards live), column lookups, prefix/folder/slug rules.',
     cases,
   };
 }

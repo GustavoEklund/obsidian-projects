@@ -39,9 +39,10 @@ export async function createVault(
 ): Promise<TestVault> {
   const root = mkdtempSync(path.join(tmpdir(), 'oprojects-mcp-vault-'));
   mkdirSync(path.join(root, '.obsidian'), { recursive: true });
+  const prefix = options.prefix ?? 'OP';
   const config: BoardConfig = {
     ...DEFAULT_CONFIG,
-    prefix: options.prefix ?? 'OP',
+    projects: [{ prefix, name: prefix }],
     me: options.me ?? 'Ana',
     members: PEOPLE,
     columns: DEFAULT_CONFIG.columns.map((c) => Object.assign({}, c)),
@@ -55,8 +56,8 @@ export async function createVault(
   for (let i = 1; i <= count; i++) {
     const status = STATUSES[i % STATUSES.length]!;
     const card: Card = {
-      key: `${config.prefix}-${i}`,
-      path: `${config.folder}/${config.prefix}-${i}.md`,
+      key: `${prefix}-${i}`,
+      path: `${config.folder}/${prefix}-${i}.md`,
       title: `Card number ${i}${i % 7 === 0 ? ' login redirect' : ''} with a reasonably long title`,
       status,
       type: TYPES[i % TYPES.length]!,

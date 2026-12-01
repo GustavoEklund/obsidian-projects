@@ -21,7 +21,20 @@ describe('the config conformance generator', () => {
     expect(prefixes).toContain(false);
     const normalized = cases
       .filter((c) => c.id.startsWith('normalize:'))
-      .map((c) => (c.expected as { prefix: string }).prefix);
+      .map((c) => (c.expected as { projects: { prefix: string }[] }).projects.map((p) => p.prefix).join());
     expect(new Set(normalized).size).toBeGreaterThan(3);
+  });
+
+  it('covers projects: several of them, every decoration, and the helpers that look one up', () => {
+    const { cases } = generate();
+    const boards = cases
+      .filter((c) => c.id.startsWith('normalize:'))
+      .map((c) => (c.expected as { projects: { emoji?: string; color?: string; pattern?: string }[] }).projects);
+    expect(boards.some((projects) => projects.length > 1)).toBe(true);
+    expect(boards.flat().some((p) => p.emoji)).toBe(true);
+    expect(boards.flat().some((p) => p.color)).toBe(true);
+    expect(boards.flat().some((p) => p.pattern)).toBe(true);
+    for (const group of ['multi', 'prefix', 'of', 'resolve'])
+      expect(cases.some((c) => c.id.startsWith(`project:${group}:`))).toBe(true);
   });
 });

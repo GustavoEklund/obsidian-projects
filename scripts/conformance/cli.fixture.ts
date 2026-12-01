@@ -159,6 +159,16 @@ const TITLES = [
 
 const DEFAULT: Json = { folder: 'Cards', prefix: 'OP', me: 'Ana', members: ['Ana', 'Bruno'], hideDoneAfterDays: 14 };
 const NO_ME: Json = { folder: 'Cards', prefix: 'OP', me: '', members: [], hideDoneAfterDays: 14 };
+const MULTI: Json = {
+  folder: 'Cards',
+  projects: [
+    { prefix: 'WEB', name: 'Website', emoji: '🌐', color: '#0072b2', pattern: 'dots' },
+    { prefix: 'API', name: 'Public API' },
+  ],
+  me: 'Ana',
+  members: ['Ana', 'Bruno'],
+  hideDoneAfterDays: 14,
+};
 const CUSTOM: Json = {
   folder: 'Work/Board',
   prefix: 'WEB',
@@ -190,6 +200,7 @@ async function seed(r: Random, config: Json, options: SeedOptions): Promise<Reco
   });
   const columns = normalizeConfig(config).columns.map((c) => c.id);
   const keys: string[] = [];
+  const projects = normalizeConfig(config).projects.map((p) => p.prefix);
   for (let i = 0; i < options.cards; i++) {
     clock += int(r, 1, 20) * 60 * MINUTE;
     const title = options.titles
@@ -201,6 +212,7 @@ async function seed(r: Random, config: Json, options: SeedOptions): Promise<Reco
     const card = await service
       .create({
         title,
+        project: projects.length > 1 ? pick(r, projects) : undefined,
         status: pick(r, columns),
         type: pick(r, ['task', 'story', 'bug', 'epic'] as const),
         priority: pick(r, ['highest', 'high', 'medium', 'low', 'lowest'] as const),
@@ -256,6 +268,56 @@ async function handWritten(): Promise<{ id: string; scenario: Scenario; exact: b
   const rich = vaultOf(DEFAULT, await seed(r, DEFAULT, { cards: 24, ordinary: true, titles: TITLES }));
   const custom = vaultOf(CUSTOM, await seed(r, CUSTOM, { cards: 14, ordinary: true }));
   const noMe = vaultOf(NO_ME, await seed(r, NO_ME, { cards: 6, ordinary: true }));
+  const multi = vaultOf(MULTI, await seed(r, MULTI, { cards: 12, ordinary: true }));
+
+  // several projects on one board: each card says which one it is in by its key
+  add('projects:several', {
+    files: multi,
+    runs: [
+      inv(['config']),
+      inv(['config', '--json']),
+      inv(['list']),
+      inv(['list', '--project', 'WEB']),
+      inv(['ls', '--project', 'website,api', '--json']),
+      inv(['ls', '--project', 'ops']),
+      inv(['board', '--project', 'public api']),
+      inv(['add', 'No project given']),
+      inv(['add', '--project', 'nope', 'Unknown project']),
+      inv(['add', '--project', 'web', 'In the web project']),
+      inv(['add', '--project', 'Public API', 'In the api project', '--json']),
+      inv(['show', '3']),
+      inv(['show', 'web-1']),
+      inv(['edit', '1', '--title', 'Bare number']),
+      inv(['rm', '2']),
+      inv(['init']),
+      inv(['init', '--prefix', 'site', '--force']),
+      inv(['config']),
+    ],
+  });
+
+  // a project with its own folder next to the default one
+  const folders: Json = {
+    folder: 'Cards',
+    projects: [
+      { prefix: 'WEB', name: 'Website', folder: 'Repos/web/board' },
+      { prefix: 'API', name: 'Public API' },
+    ],
+    me: 'Ana',
+    hideDoneAfterDays: 14,
+  };
+  add('projects:own-folders', {
+    files: vaultOf(folders, await seed(r, folders, { cards: 8, ordinary: true })),
+    runs: [
+      inv(['config']),
+      inv(['config', '--json']),
+      inv(['list']),
+      inv(['add', '--project', 'web', 'Lands in the repository']),
+      inv(['add', '--project', 'api', 'Lands in the default folder', '--json']),
+      inv(['show', 'WEB-100']),
+      inv(['init', '--folder', 'Other', '--force']),
+      inv(['config']),
+    ],
+  });
 
   // help, version and usage mistakes need no vault at all
   add('help:top', {
@@ -1324,7 +1386,7 @@ async function randomScenario(r: Random, flavor: Flavor): Promise<{ scenario: Sc
   if (chance(r, 0.15)) files[`${normalized.folder}/stray.md`] = '# not a card\n';
   const ids = Array.from({ length: 14 }, () => pick(r, ['a', 'b', 'c', 'd', 'e', 'f', 'g']));
   const context: Context = {
-    prefix: normalized.prefix,
+    prefix: normalized.projects[0]!.prefix,
     columns: normalized.columns.map((c) => c.id),
     maxKey: Object.keys(notes).length + 4,
     ids: [...new Set(ids)],

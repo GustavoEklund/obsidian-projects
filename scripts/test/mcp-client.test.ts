@@ -143,7 +143,7 @@ describe('createVault', () => {
     const vault = await createVault(40);
     try {
       const config = await loadBoardConfig(vault.root);
-      expect(config.prefix).toBe('OP');
+      expect(config.projects.map((p) => p.prefix)).toEqual(['OP']);
       const service = new CardService(new FsStorage(vault.root), config);
       const cards = await service.list();
       expect(cards).toHaveLength(40);

@@ -210,6 +210,14 @@ const CUSTOM_CONFIG = {
 
 const DEFAULT = { ...DEFAULT_CONFIG, me: 'Ana', members: ['Ana', 'Bruno'] } as unknown as Json;
 
+const MULTI_CONFIG = {
+  projects: [
+    { prefix: 'WEB', name: 'Website', emoji: '🌐', color: '#0072b2', pattern: 'dots' },
+    { prefix: 'API', name: 'Public API' },
+  ],
+  me: 'Ana',
+};
+
 const NOTE = (key: string, extra = '', body = '') =>
   `---\nkey: ${key}\ntitle: ${key} by hand\nstatus: todo\nrank: V\ncreated: 2026-10-01T10:00:00.000Z\nupdated: 2026-10-01T10:00:00.000Z\n${extra}---\n${body}`;
 
@@ -275,6 +283,92 @@ function handWritten(): { id: string; scenario: Scenario; exact: boolean }[] {
       step('checkStatus', { input: 'todo' }),
       find({ assignee: ['me'] }),
       find({ status: ['In Progress', 'backlog'] }),
+    ],
+  });
+
+  add('projects:create-per-project', {
+    config: MULTI_CONFIG,
+    steps: [
+      create({ title: 'Landing page', project: 'WEB' }),
+      create({ title: 'Rate limits', project: 'API' }),
+      create({ title: 'Pricing', project: ' website ' }),
+      create({ title: 'Pagination', project: 'public api', type: 'epic' }),
+      create({ title: 'Cross-project parent', project: 'API', parent: 'WEB-1' }),
+      create({ title: 'No project given' }),
+      create({ title: 'Blank project', project: '   ' }),
+      create({ title: 'Unknown project', project: 'OPS' }),
+      get('WEB-2'),
+      get('api-3'),
+      find({ project: ['web'] }),
+      find({ project: ['Public API', 'WEB'], text: 'page' }),
+      find({ project: ['OPS'] }),
+      find({ project: [] }),
+    ],
+  });
+
+  add('projects:own-folders', {
+    config: {
+      folder: 'Cards',
+      projects: [
+        { prefix: 'WEB', name: 'Website', folder: 'Repos/web/board' },
+        { prefix: 'API', name: 'Public API' },
+        { prefix: 'OPS', name: 'Ops', folder: 'Cards/ops' },
+      ],
+      me: 'Ana',
+    },
+    files: {
+      'Repos/web/board/WEB-5.md': NOTE('WEB-5'),
+      'Cards/API-2.md': NOTE('API-2'),
+      'Cards/ops/OPS-1.md': NOTE('OPS-1'),
+      'Cards/ops/deep/OPS-2.md': NOTE('OPS-2'),
+      'Elsewhere/WEB-9.md': NOTE('WEB-9'),
+    },
+    steps: [
+      step('list'),
+      create({ title: 'In its own folder', project: 'WEB' }),
+      create({ title: 'In the default folder', project: 'API' }),
+      create({ title: 'Inside the default folder', project: 'OPS' }),
+      get('WEB-6'),
+      get('web-5'),
+      get('API-3'),
+      get('OPS-3'),
+      get('WEB-9'),
+      step('update', { key: 'WEB-5', patch: { title: 'Renamed' } }),
+      move('OPS-1', 'done'),
+      step('remove', { key: 'WEB-6' }),
+      find({ project: ['web'] }),
+      find({}),
+    ],
+  });
+
+  add('projects:bare-numbers-are-ambiguous', {
+    config: MULTI_CONFIG,
+    files: { 'Cards/WEB-1.md': NOTE('WEB-1'), 'Cards/API-4.md': NOTE('API-4') },
+    steps: [
+      step('resolveKey', { input: '4' }),
+      step('resolveKey', { input: 'api-4' }),
+      step('resolveKey', { input: 'nope' }),
+      get('4'),
+      get('API-4'),
+      step('update', { key: '1', patch: { title: 'x' } }),
+      create({ title: 'Parent by number', project: 'WEB', parent: '1' }),
+      find({ parent: '1' }),
+      move('1', 'done'),
+      step('remove', { key: '4' }),
+      step('list'),
+    ],
+  });
+
+  add('projects:single-project-keeps-bare-numbers', {
+    config: { prefix: 'web' } as unknown as Json,
+    steps: [
+      create({ title: 'a' }),
+      create({ title: 'b', project: 'WEB' }),
+      create({ title: 'c', project: 'API' }),
+      step('resolveKey', { input: '2' }),
+      step('resolveKey', { input: 'nope' }),
+      get('1'),
+      find({ project: ['web'] }),
     ],
   });
 

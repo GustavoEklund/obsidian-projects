@@ -71,6 +71,8 @@ export interface CardPatch {
 
 export interface NewCardInput {
   title: string;
+  /** Project key or name. Optional only while the board has a single project. */
+  project?: string;
   status?: string;
   type?: CardType;
   priority?: Priority;

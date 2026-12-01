@@ -1,4 +1,4 @@
-import { displayColumn, isDoneStatus, type BoardConfig, type Column } from './config';
+import { displayColumn, isDoneStatus, keyPrefix, type BoardConfig, type Column } from './config';
 import { ValidationError } from './errors';
 import { rankBetween } from './rank';
 import { PRIORITIES, type Card, type CardType, type Placement, type Priority } from './types';
@@ -16,6 +16,8 @@ export interface CardFilter {
   /** Matches cards having ANY of these labels. */
   labels?: string[];
   parent?: string;
+  /** Matches cards of ANY of these projects, by key (`WEB`). */
+  project?: string[];
 }
 
 export function normalizeText(s: string): string {
@@ -57,6 +59,7 @@ export function matchesFilter(card: Card, f: CardFilter, config: BoardConfig): b
   if (f.labels?.length && !f.labels.some((l) => card.labels.some((cl) => normalizeText(cl) === normalizeText(l))))
     return false;
   if (f.parent && card.parent !== f.parent.toUpperCase()) return false;
+  if (f.project?.length && !f.project.includes(keyPrefix(card.key) ?? '')) return false;
   if (f.text?.trim()) {
     const hay = haystack(card);
     if (

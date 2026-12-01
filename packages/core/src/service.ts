@@ -9,7 +9,17 @@ import {
   normalizeLabels,
   parseCard,
 } from './card';
-import { displayColumn, isDoneStatus, resolveColumn, type BoardConfig } from './config';
+import {
+  cardFolders,
+  displayColumn,
+  isDoneStatus,
+  keyPrefix,
+  projectFolder,
+  resolveColumn,
+  resolveProject,
+  type BoardConfig,
+  type Project,
+} from './config';
 import { ValidationError } from './errors';
 import { patchFrontmatter, splitFrontmatter, type FrontmatterPatch } from './frontmatter';
 import { UNASSIGNED, filterCards, isArchivedDone, rankForPlacement, sortCards, type CardFilter } from './query';
@@ -56,6 +66,8 @@ export interface CardQuery {
   assignee?: string[];
   labels?: string[];
   parent?: string;
+  /** Project keys or names. */
+  project?: string[];
   /** Include done cards older than the board's archive limit (default: hidden). */
   includeArchived?: boolean;
 }
@@ -82,7 +94,9 @@ export class CardService {
 
   /** Read every card from storage, in board order. */
   async list(): Promise<Card[]> {
-    const paths = await this.storage.listMarkdown(this.config.folder);
+    const paths = [
+      ...new Set((await Promise.all(cardFolders(this.config).map((f) => this.storage.listMarkdown(f)))).flat()),
+    ];
     const cards: Card[] = [];
     // Bounded fan-out: plenty fast for thousands of notes without exhausting file handles.
     const WORKERS = 32;
@@ -113,6 +127,7 @@ export class CardService {
     if (query.priority?.length) filter.priority = query.priority;
     if (query.labels?.length) filter.labels = query.labels;
     if (query.parent) filter.parent = this.resolveKey(query.parent);
+    if (query.project?.length) filter.project = query.project.map((p) => this.checkProject(p).prefix);
     if (query.assignee?.length) {
       filter.assignee = query.assignee.map((a) => {
         const v = a.trim();
@@ -138,18 +153,50 @@ export class CardService {
     return filterCards(cards, filter, this.config);
   }
 
-  /** Accepts `OP-12`, `op-12` or just `12`. */
+  /**
+   * Accepts `OP-12`, `op-12` or just `12`. A bare number means a card of the only project, so with several projects
+   * it is ambiguous and has to be written with its key.
+   */
   resolveKey(input: string): string {
     const v = input.trim().toUpperCase();
-    if (/^\d+$/.test(v)) return `${this.config.prefix}-${Number(v)}`;
-    if (!KEY_RE.test(v))
-      throw new ValidationError(`"${input}" is not a card key (expected ${this.config.prefix}-123 or 123)`);
+    const { projects } = this.config;
+    const only = projects.length === 1 ? projects[0]! : undefined;
+    if (/^\d+$/.test(v)) {
+      if (only) return `${only.prefix}-${Number(v)}`;
+      throw new ValidationError(
+        `"${input}" could be a card of any project (${this.projectKeys()}); write its key, like ${projects[0]!.prefix}-${Number(v)}`,
+      );
+    }
+    if (!KEY_RE.test(v)) {
+      const example = only ? `${only.prefix}-123 or 123` : `${projects[0]!.prefix}-123`;
+      throw new ValidationError(`"${input}" is not a card key (expected ${example})`);
+    }
     return v;
+  }
+
+  /** A project by key or name; throws with the valid keys otherwise. */
+  checkProject(keyOrName: string): Project {
+    const project = resolveProject(this.config, keyOrName);
+    if (!project) throw new ValidationError(`Unknown project "${keyOrName}" (valid: ${this.projectKeys()})`);
+    return project;
+  }
+
+  private projectKeys(): string {
+    return this.config.projects.map((p) => p.prefix).join(', ');
+  }
+
+  /** The project a new card goes to: the one asked for, or the only one the board has. */
+  private projectForNew(input: string | undefined): Project {
+    if (input?.trim()) return this.checkProject(input);
+    const { projects } = this.config;
+    if (projects.length === 1) return projects[0]!;
+    throw new ValidationError(`Which project is the card for? Pass one of: ${this.projectKeys()}`);
   }
 
   async get(input: string): Promise<Card> {
     const key = this.resolveKey(input);
-    const direct = `${this.config.folder}/${key}.md`;
+    const project = this.config.projects.find((p) => p.prefix === keyPrefix(key));
+    const direct = `${project ? projectFolder(this.config, project) : this.config.folder}/${key}.md`;
     try {
       const card = parseCard(direct, await this.storage.read(direct));
       if (card?.key === key) return card;
@@ -173,6 +220,8 @@ export class CardService {
 
   private async createNow(input: NewCardInput): Promise<Card> {
     const title = cleanTitle(input.title);
+    const project = this.projectForNew(input.project);
+    const { prefix } = project;
     const status = input.status === undefined ? this.config.columns[0]!.id : this.checkStatus(input.status);
     const type = input.type ?? 'task';
     const priority = input.priority ?? 'medium';
@@ -191,11 +240,11 @@ export class CardService {
 
     const nowIso = this.now().toISOString();
     const rank = input.rank ?? rankForPlacement(cards, this.config, '', status);
-    let n = Math.max(0, ...cards.map((c) => keyNumber(c.key, this.config.prefix) ?? 0)) + 1;
+    let n = Math.max(0, ...cards.map((c) => keyNumber(c.key, prefix) ?? 0)) + 1;
 
     for (let attempt = 0; attempt < MAX_KEY_ATTEMPTS; attempt++, n++) {
-      const key = `${this.config.prefix}-${n}`;
-      const path = `${this.config.folder}/${key}.md`;
+      const key = `${prefix}-${n}`;
+      const path = `${projectFolder(this.config, project)}/${key}.md`;
       const card: Omit<Card, 'path' | 'checklist'> = {
         key,
         title,

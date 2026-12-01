@@ -1029,11 +1029,11 @@ describe('open', () => {
 });
 
 describe('config', () => {
-  it('prints the vault, folder, prefix, user and the columns with done and WIP markers', async () => {
+  it('prints the vault, folder, projects, user and the columns with done and WIP markers', async () => {
     const out = (await ok(['config'])).out;
     expect(out).toContain(`vault    ${vault}`);
     expect(out).toContain('folder   Cards');
-    expect(out).toContain('prefix   OP');
+    expect(out).toContain('projects OP');
     expect(out).toContain('me       (not set)');
     expect(out).toContain('columns  todo → doing → review → done✓');
   });
@@ -1055,14 +1055,21 @@ describe('config', () => {
     );
     const out = (await ok(['config'])).out;
     expect(out).toContain('me       Ana');
-    expect(out).toContain('prefix   WEB');
+    expect(out).toContain('projects WEB');
     expect(out).toContain('columns  a(wip 3) → z✓');
   });
 
   it('has a stable JSON shape: the vault path plus the whole board config', async () => {
     const config = await json(['config']);
-    expect(keysOf(config)).toEqual(['columns', 'folder', 'hideDoneAfterDays', 'me', 'members', 'prefix', 'vault']);
-    expect(config).toMatchObject({ vault, folder: 'Cards', prefix: 'OP', hideDoneAfterDays: 14, me: '', members: [] });
+    expect(keysOf(config)).toEqual(['columns', 'folder', 'hideDoneAfterDays', 'me', 'members', 'projects', 'vault']);
+    expect(config).toMatchObject({
+      vault,
+      folder: 'Cards',
+      projects: [{ prefix: 'OP', name: 'OP' }],
+      hideDoneAfterDays: 14,
+      me: '',
+      members: [],
+    });
     expect(config.columns.map((c: { id: string }) => c.id)).toEqual(['todo', 'doing', 'review', 'done']);
   });
 
@@ -1074,10 +1081,10 @@ describe('config', () => {
       JSON.stringify({ board: { prefix: 'bad prefix', folder: '../../x', hideDoneAfterDays: -2, columns: 'nope' } }),
     );
     const config = await json(['config']);
-    expect(config).toMatchObject({ prefix: 'OP', folder: 'x', hideDoneAfterDays: 14 });
+    expect(config).toMatchObject({ projects: [{ prefix: 'OP' }], folder: 'x', hideDoneAfterDays: 14 });
     expect(config.columns).toHaveLength(4);
     await writeFile(file, '{ broken json');
-    expect((await json(['config'])).prefix).toBe('OP');
+    expect((await json(['config'])).projects).toEqual([{ prefix: 'OP', name: 'OP' }]);
   });
 });
 
@@ -1092,14 +1099,14 @@ describe('init', () => {
     expect(out).toContain('WEB-<n>');
     expect(out).toContain('Work/Board/');
     expect(out).toContain('oprojects add');
-    expect(await board()).toMatchObject({ prefix: 'WEB', folder: 'Work/Board', me: 'Ana' });
+    expect(await board()).toMatchObject({ projects: [{ prefix: 'WEB' }], folder: 'Work/Board', me: 'Ana' });
     expect((await stat(path.join(vault, 'Work/Board'))).isDirectory()).toBe(true);
     expect((await json(['add', 'First'])).path).toBe('Work/Board/WEB-1.md');
   });
 
   it('works without any option, keeping the defaults, and the .keep file never shows up as a card', async () => {
     await ok(['init']).catch(() => undefined);
-    expect(await board()).toMatchObject({ prefix: 'OP', folder: 'Cards' });
+    expect(await board()).toMatchObject({ projects: [{ prefix: 'OP' }], folder: 'Cards' });
     expect(await json(['ls'])).toEqual([]);
     expect(await readdir(path.join(vault, 'Cards'))).toEqual(['.keep']);
   });
@@ -1116,7 +1123,7 @@ describe('init', () => {
   it('lets --me change the user of an existing board without --force, but not the prefix or the folder', async () => {
     await ok(['init', '--prefix', 'AAA', '--folder', 'Cards']);
     await ok(['init', '--me', 'Zoë']);
-    expect(await board()).toMatchObject({ prefix: 'AAA', me: 'Zoë' });
+    expect(await board()).toMatchObject({ projects: [{ prefix: 'AAA' }], me: 'Zoë' });
     for (const flags of [
       ['--prefix', 'BBB'],
       ['--folder', 'Other'],
@@ -1126,9 +1133,9 @@ describe('init', () => {
       expect(r.err).toContain('already has a board');
       expect(r.err).toContain('--force');
     }
-    expect(await board()).toMatchObject({ prefix: 'AAA', folder: 'Cards' });
+    expect(await board()).toMatchObject({ projects: [{ prefix: 'AAA' }], folder: 'Cards' });
     await ok(['init', '--prefix', 'BBB', '--folder', 'Other', '--force']);
-    expect(await board()).toMatchObject({ prefix: 'BBB', folder: 'Other' });
+    expect(await board()).toMatchObject({ projects: [{ prefix: 'BBB' }], folder: 'Other' });
   });
 
   it('can clear the user with an empty --me', async () => {

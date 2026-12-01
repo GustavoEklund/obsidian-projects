@@ -19,6 +19,7 @@ import {
   type CardType,
   type NewCardInput,
   type Priority,
+  type Project,
 } from '@oprojects/core';
 import {
   FsStorage,
@@ -104,6 +105,7 @@ const FILTER_OPTIONS: Options = {
   assignee: { type: 'string', short: 'a', multiple: true },
   label: { type: 'string', short: 'l', multiple: true },
   parent: { type: 'string' },
+  project: { type: 'string', multiple: true },
   query: { type: 'string', short: 'q' },
   mine: { type: 'boolean' },
   all: { type: 'boolean' },
@@ -174,6 +176,8 @@ function queryFromArgs(ctx: Ctx, { values }: Args): CardQuery {
   const labels = splitCsv(list(values.label));
   if (labels.length) q.labels = labels;
   if (str(values.parent)) q.parent = str(values.parent);
+  const projects = splitCsv(list(values.project));
+  if (projects.length) q.project = projects;
   if (str(values.query)) q.text = str(values.query);
   q.includeArchived = flag(values.all);
   return q;
@@ -214,19 +218,21 @@ const COMMANDS: Command[] = [
     aliases: ['new', 'create'],
     summary: 'Create a card',
     usage:
-      'oprojects add <title…> [-t type] [-p priority] [-s status] [-a assignee] [-l label,…] [--due date] [--estimate n] [--parent KEY] [--body text|-]',
+      'oprojects add <title…> [--project KEY] [-t type] [-p priority] [-s status] [-a assignee] [-l label,…] [--due date] [--estimate n] [--parent KEY] [--body text|-]',
     examples: [
       'oprojects add Fix the login redirect -t bug -p high -a ana --due +3d',
+      'oprojects add --project WEB "Write release notes" -s doing',
       'oprojects add "Write release notes" -s doing -l docs,release',
       'echo "Steps to reproduce…" | oprojects add Crash on save -t bug --body -',
     ],
-    options: { ...FIELD_OPTIONS },
+    options: { ...FIELD_OPTIONS, project: { type: 'string' } },
     async run(ctx, args) {
       const title = args.positionals.join(' ').trim();
       if (!title) throw new UsageError('Missing title. Usage: oprojects add <title…>');
       const fields = fieldsFromArgs(ctx, args.values);
       const input: NewCardInput = {
         title,
+        project: str(args.values.project),
         status: fields.status,
         type: fields.type,
         priority: fields.priority,
@@ -249,7 +255,7 @@ const COMMANDS: Command[] = [
     aliases: ['ls'],
     summary: 'List cards (hides done cards older than the board setting; --all shows them)',
     usage:
-      'oprojects list [-s status] [-t type] [-p priority] [-a assignee|none|me] [-l label] [--parent KEY] [-q text] [--mine] [--all]',
+      'oprojects list [-s status] [-t type] [-p priority] [-a assignee|none|me] [-l label] [--parent KEY] [--project KEY] [-q text] [--mine] [--all]',
     examples: ['oprojects ls --mine', 'oprojects ls -s doing -s review', 'oprojects ls -q "login" -t bug --json'],
     options: { ...FILTER_OPTIONS },
     async run(ctx, args) {
@@ -439,7 +445,7 @@ const COMMANDS: Command[] = [
         [
           `${ctx.paint('gray', 'vault   ')} ${ctx.root}`,
           `${ctx.paint('gray', 'folder  ')} ${c.folder}`,
-          `${ctx.paint('gray', 'prefix  ')} ${c.prefix}`,
+          `${ctx.paint('gray', 'projects')} ${c.projects.map((p) => `${p.prefix}${p.name === p.prefix ? '' : ` (${p.name})`}${p.folder ? ` in ${p.folder}/` : ''}`).join(', ')}`,
           `${ctx.paint('gray', 'me      ')} ${c.me || ctx.paint('gray', '(not set)')}`,
           `${ctx.paint('gray', 'columns ')} ${c.columns.map((col) => `${col.id}${col.done ? '✓' : ''}${col.wip ? `(wip ${col.wip})` : ''}`).join(' → ')}`,
         ].join('\n') + '\n',
@@ -469,21 +475,27 @@ const INIT: Command = {
         'This vault already has a board. Changing prefix/folder would orphan existing cards; pass --force if you really mean it.',
       );
     }
+    // `--prefix` is the key of the board's first (default) project; the others stay as they are.
+    const [first, ...others] = ctx.config.projects as [Project, ...Project[]];
+    const projects = prefix
+      ? [{ ...first, prefix, name: first.name === first.prefix ? prefix : first.name }, ...others]
+      : ctx.config.projects;
     const config = normalizeConfig({
       ...ctx.config,
-      ...(prefix ? { prefix } : {}),
+      projects,
       ...(folder !== undefined ? { folder: normalizeFolder(folder) || DEFAULT_CONFIG.folder } : {}),
       ...(str(args.values.me) !== undefined ? { me: str(args.values.me) } : {}),
     });
+    const keys = config.projects.map((p) => p.prefix);
     if (exists && !prefix && folder === undefined && str(args.values.me) === undefined) {
       return void ctx.io.out(
-        `Board already set up (${ctx.paint('bold', config.prefix)} in ${config.folder}/). Nothing to do.\n`,
+        `Board already set up (${ctx.paint('bold', keys.join(', '))} in ${config.folder}/). Nothing to do.\n`,
       );
     }
     await saveBoardConfig(ctx.root, config);
     await new FsStorage(ctx.root).create(`${config.folder}/.keep`, '').catch(() => undefined);
     ctx.io.out(
-      `${ctx.paint('green', 'Board ready')}: cards are ${ctx.paint('bold', config.prefix + '-<n>')} notes in ${ctx.paint('bold', config.folder + '/')}\n` +
+      `${ctx.paint('green', 'Board ready')}: cards are ${ctx.paint('bold', keys.map((k) => k + '-<n>').join(', '))} notes in ${ctx.paint('bold', config.folder + '/')}\n` +
         `Next: ${ctx.paint('cyan', 'oprojects add "My first card"')}  then  ${ctx.paint('cyan', 'oprojects board')}\n`,
     );
   },

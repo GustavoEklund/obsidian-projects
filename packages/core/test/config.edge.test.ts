@@ -3,13 +3,21 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_COLUMNS,
   DEFAULT_CONFIG,
+  PROJECT_COLORS,
+  PROJECT_PATTERNS,
+  cleanColor,
   columnById,
   displayColumn,
   isDoneStatus,
+  isMultiProject,
+  isProjectPattern,
   isValidPrefix,
+  keyPrefix,
   normalizeConfig,
   normalizeFolder,
+  projectOf,
   resolveColumn,
+  resolveProject,
   slugifyColumnId,
   type BoardConfig,
 } from '../src/config';
@@ -93,7 +101,7 @@ describe('normalizeConfig', () => {
   it('keeps a good config as it is', () => {
     const good: BoardConfig = {
       folder: 'Work/Board',
-      prefix: 'WEB',
+      projects: [{ prefix: 'WEB', name: 'Website', emoji: '🌐', color: '#0072b2', pattern: 'dots' }],
       columns: [
         { id: 'backlog', name: 'Backlog' },
         { id: 'doing', name: 'Doing', wip: 3 },
@@ -106,11 +114,101 @@ describe('normalizeConfig', () => {
     expect(normalizeConfig(good)).toEqual(good);
   });
 
-  it('upper-cases a lower-case prefix and rejects invalid ones', () => {
-    expect(normalizeConfig({ prefix: 'web' }).prefix).toBe('WEB');
-    expect(normalizeConfig({ prefix: '  web  ' }).prefix).toBe('WEB');
+  it('upper-cases a lower-case prefix and rejects invalid ones (a board saved before projects had one `prefix`)', () => {
+    const prefixes = (raw: unknown) => normalizeConfig(raw).projects.map((p) => p.prefix);
+    expect(prefixes({ prefix: 'web' })).toEqual(['WEB']);
+    expect(prefixes({ prefix: '  web  ' })).toEqual(['WEB']);
     for (const bad of ['a', '1ab', 'A B', 'TOOLONGPREFIX', '', 42, null, {}])
-      expect(normalizeConfig({ prefix: bad }).prefix).toBe(DEFAULT_CONFIG.prefix);
+      expect(prefixes({ prefix: bad })).toEqual([DEFAULT_CONFIG.projects[0]!.prefix]);
+  });
+
+  it('turns the old `prefix` into one project named after it', () => {
+    expect(normalizeConfig({ prefix: 'web' }).projects).toEqual([{ prefix: 'WEB', name: 'WEB' }]);
+  });
+
+  describe('projects', () => {
+    const projects = (raw: unknown) => normalizeConfig({ projects: raw }).projects;
+
+    it('keeps each project with its name, emoji, colour and pattern, in order', () => {
+      expect(
+        projects([
+          { prefix: 'web', name: ' Website ', emoji: ' 🌐 ', color: '#0072B2', pattern: 'grid' },
+          { prefix: 'API' },
+        ]),
+      ).toEqual([
+        { prefix: 'WEB', name: 'Website', emoji: '🌐', color: '#0072b2', pattern: 'grid' },
+        { prefix: 'API', name: 'API' },
+      ]);
+    });
+
+    it('drops what is not a project, and a repeated key (the first wins)', () => {
+      expect(projects([null, 7, 'x', { prefix: 'bad key' }, { name: 'no key' }, { prefix: 'A' }])).toEqual([
+        { prefix: DEFAULT_CONFIG.projects[0]!.prefix, name: DEFAULT_CONFIG.projects[0]!.name },
+      ]);
+      expect(projects([{ prefix: 'WEB', name: 'One' }, { prefix: 'web', name: 'Two' }, { prefix: 'API' }])).toEqual([
+        { prefix: 'WEB', name: 'One' },
+        { prefix: 'API', name: 'API' },
+      ]);
+    });
+
+    it('falls back to the old `prefix` when no project is usable, then to the default', () => {
+      expect(normalizeConfig({ projects: [], prefix: 'old' }).projects).toEqual([{ prefix: 'OLD', name: 'OLD' }]);
+      expect(normalizeConfig({ projects: 'nope' }).projects).toEqual(DEFAULT_CONFIG.projects);
+      expect(normalizeConfig({ prefix: 'old', projects: [{ prefix: 'WEB' }] }).projects).toEqual([
+        { prefix: 'WEB', name: 'WEB' },
+      ]);
+    });
+
+    it('ignores a colour that is not #rrggbb, a pattern it does not know, and an emoji that is not short', () => {
+      for (const color of ['red', '#fff', '#12345g', '0072b2', 7, null, '#0072b2 x'])
+        expect(projects([{ prefix: 'WEB', color }])).toEqual([{ prefix: 'WEB', name: 'WEB' }]);
+      for (const pattern of ['plaid', '', 7, null, 'DOTS'])
+        expect(projects([{ prefix: 'WEB', pattern }])).toEqual([{ prefix: 'WEB', name: 'WEB' }]);
+      for (const emoji of ['', '   ', 'a'.repeat(13), 7, null])
+        expect(projects([{ prefix: 'WEB', emoji }])).toEqual([{ prefix: 'WEB', name: 'WEB' }]);
+    });
+
+    it('counts an emoji in code points, so a family or a flag still fits', () => {
+      expect(projects([{ prefix: 'WEB', emoji: '👨‍👩‍👧‍👦' }])[0]!.emoji).toBe('👨‍👩‍👧‍👦');
+      expect(projects([{ prefix: 'WEB', emoji: '🇧🇷' }])[0]!.emoji).toBe('🇧🇷');
+      expect(projects([{ prefix: 'WEB', emoji: '1'.repeat(12) }])[0]!.emoji).toBe('1'.repeat(12));
+    });
+
+    it('offers colours that are all valid, and patterns that are all known', () => {
+      for (const color of PROJECT_COLORS) expect(cleanColor(color)).toBe(color);
+      expect(new Set(PROJECT_COLORS).size).toBe(PROJECT_COLORS.length);
+      for (const pattern of PROJECT_PATTERNS) expect(isProjectPattern(pattern)).toBe(true);
+    });
+  });
+
+  describe('looking a project up', () => {
+    const config = normalizeConfig({
+      projects: [
+        { prefix: 'WEB', name: 'Website' },
+        { prefix: 'API', name: 'Café API' },
+      ],
+    });
+
+    it('finds the project a key belongs to, by its prefix', () => {
+      expect(projectOf(config, 'API-7')?.name).toBe('Café API');
+      expect(projectOf(config, 'WEB-1')?.prefix).toBe('WEB');
+      expect(projectOf(config, 'OLD-1')).toBeUndefined();
+      expect(projectOf(config, 'not a key')).toBeUndefined();
+      expect(keyPrefix('WEB-12')).toBe('WEB');
+      expect(keyPrefix('web-12')).toBeUndefined();
+    });
+
+    it('resolves a project by key or by name, ignoring case and padding', () => {
+      expect(resolveProject(config, ' web ')?.prefix).toBe('WEB');
+      expect(resolveProject(config, 'CAFÉ api')?.prefix).toBe('API');
+      expect(resolveProject(config, 'nope')).toBeUndefined();
+      expect(resolveProject(config, '')).toBeUndefined();
+    });
+
+    it('says whether the board has more than one project', () => {
+      expect(isMultiProject(config)).toBe(true);
+      expect(isMultiProject(DEFAULT_CONFIG)).toBe(false);
+    });
   });
 
   it('normalizes the folder and falls back to Cards when nothing is left', () => {
@@ -212,7 +310,13 @@ describe('normalizeConfig', () => {
     fc.assert(
       fc.property(fc.jsonValue(), (raw) => {
         const c = normalizeConfig(raw);
-        expect(isValidPrefix(c.prefix)).toBe(true);
+        expect(c.projects.length).toBeGreaterThan(0);
+        for (const p of c.projects) {
+          expect(isValidPrefix(p.prefix)).toBe(true);
+          expect(p.name.length).toBeGreaterThan(0);
+        }
+        const keys = c.projects.map((p) => p.prefix);
+        expect(new Set(keys).size).toBe(keys.length);
         expect(c.folder.length).toBeGreaterThan(0);
         expect(c.folder.split('/')).not.toContain('..');
         expect(c.columns.length).toBeGreaterThan(0);
@@ -248,8 +352,8 @@ describe('normalizeConfig', () => {
   it('ignores unknown keys and prototype-pollution attempts', () => {
     const raw = JSON.parse('{"__proto__": {"polluted": true}, "constructor": {"x": 1}, "extra": 1, "prefix": "OK"}');
     const c = normalizeConfig(raw);
-    expect(c.prefix).toBe('OK');
-    expect(Object.keys(c).sort()).toEqual(['columns', 'folder', 'hideDoneAfterDays', 'me', 'members', 'prefix']);
+    expect(c.projects[0]!.prefix).toBe('OK');
+    expect(Object.keys(c).sort()).toEqual(['columns', 'folder', 'hideDoneAfterDays', 'me', 'members', 'projects']);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 });
@@ -289,7 +393,7 @@ describe('column helpers', () => {
 
   it('the default config is itself valid and stable under normalization', () => {
     expect(normalizeConfig(DEFAULT_CONFIG)).toEqual(DEFAULT_CONFIG);
-    expect(isValidPrefix(DEFAULT_CONFIG.prefix)).toBe(true);
+    expect(isValidPrefix(DEFAULT_CONFIG.projects[0]!.prefix)).toBe(true);
     expect(DEFAULT_COLUMNS.filter((c) => c.done).map((c) => c.id)).toEqual(['done']);
   });
 });

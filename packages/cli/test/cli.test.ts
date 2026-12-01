@@ -254,11 +254,11 @@ describe('init and config', () => {
     const r = await oprojects('init', '--prefix', 'web', '--folder', 'Work/Board', '--me', 'Ana');
     expect(r.code).toBe(0);
     const data = JSON.parse(await readFile(path.join(vault, '.obsidian/plugins/obsidian-projects/data.json'), 'utf8'));
-    expect(data.board).toMatchObject({ prefix: 'WEB', folder: 'Work/Board', me: 'Ana' });
+    expect(data.board).toMatchObject({ projects: [{ prefix: 'WEB' }], folder: 'Work/Board', me: 'Ana' });
     await oprojects('add', 'hello', '-a', 'me');
     expect((await json('show', 'WEB-1')).assignee).toBe('Ana');
     expect(await readFile(path.join(vault, 'Work/Board/WEB-1.md'), 'utf8')).toContain('key: WEB-1');
-    expect((await json('config')).prefix).toBe('WEB');
+    expect((await json('config')).projects.map((p: { prefix: string }) => p.prefix)).toEqual(['WEB']);
     expect((await json('ls', '--mine')).map((c: { key: string }) => c.key)).toEqual(['WEB-1']);
   });
 

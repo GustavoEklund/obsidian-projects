@@ -110,7 +110,7 @@ const LABELS = ['api', 'ux', 'Café', 'Café', 'bug', 'ops', 'İstanbul', 'STRA
 function randomCard(r: Random, i: number, statuses: string[]): Card {
   const labels = [...new Set(Array.from({ length: int(r, 0, 3) }, () => pick(r, LABELS)))];
   const card = makeCard({
-    key: chance(r, 0.9) ? `OP-${i + 1}` : `OP-${pick(r, [1, 2, 10, 100, 9])}`,
+    key: chance(r, 0.2) ? `WEB-${i + 1}` : chance(r, 0.9) ? `OP-${i + 1}` : `OP-${pick(r, [1, 2, 10, 100, 9])}`,
     title: phrase(r),
     status: chance(r, 0.15) ? pick(r, ['ghost', '', 'Todo', 'DONE']) : pick(r, statuses),
     type: pick(r, CARD_TYPES),
@@ -142,7 +142,10 @@ const CONFIGS: ConfigVariant[] = [
   },
   {
     config: normalizeConfig({
-      prefix: 'OP',
+      projects: [
+        { prefix: 'OP', name: 'Core', emoji: '🧱', color: '#0072B2', pattern: 'dots' },
+        { prefix: 'WEB', name: 'Website' },
+      ],
       hideDoneAfterDays: 7,
       columns: [
         { id: 'backlog', name: 'Backlog' },
@@ -162,7 +165,7 @@ const CONFIGS: ConfigVariant[] = [
     // Not what `normalizeConfig` would produce: a repeated id, as a hand-built config may have.
     config: {
       folder: 'Cards',
-      prefix: 'OP',
+      projects: [{ prefix: 'OP', name: 'OP' }],
       columns: [
         { id: 'a', name: 'A first' },
         { id: 'b', name: 'B' },
@@ -236,9 +239,12 @@ function randomFilter(r: Random, statuses: string[]): CardFilter {
   if (chance(r, 0.3))
     f.labels = [...new Set(Array.from({ length: int(r, 1, 2) }, () => pick(r, [...LABELS, 'CAFE', 'nope'])))];
   if (chance(r, 0.15)) f.parent = pick(r, ['OP-1', 'op-1', 'OP-2', 'op-3', '', 'OP-10']);
+  if (chance(r, 0.15))
+    f.project = [...new Set(Array.from({ length: int(r, 1, 2) }, () => pick(r, ['OP', 'WEB', 'GHOST'])))];
   // empty arrays are "no filter" too
   if (chance(r, 0.1)) f.labels = [];
   if (chance(r, 0.05)) f.status = [];
+  if (chance(r, 0.05)) f.project = [];
   return f;
 }
 
@@ -292,6 +298,9 @@ function handWrittenBoards(): Case[] {
     makeCard({ key: 'OP-5', status: 'doing', rank: 'A', created: '2026-01-02T00:00:00.000Z' }),
     makeCard({ key: 'OP-10', status: 'doing', rank: 'A', created: '2026-01-02T00:00:00.000Z' }),
     makeCard({ key: 'OP-2', status: 'doing', rank: 'A', created: '2026-01-02T00:00:00.000Z' }),
+    makeCard({ key: 'WEB-1', status: 'todo', title: 'Landing page' }),
+    makeCard({ key: 'WEB-2', status: 'doing', title: 'Pricing', labels: ['api'] }),
+    makeCard({ key: 'LOST-1', status: 'todo', title: 'A card of a project the board does not have' }),
   ];
   const everything: CardFilter[] = [
     {},
@@ -307,6 +316,15 @@ function handWrittenBoards(): Case[] {
     { assignee: ['zoe', UNASSIGNED] },
     { type: ['bug'], priority: ['highest'] },
     { text: 'RESUME', status: ['doing'] },
+    { project: ['OP'] },
+    { project: ['WEB'] },
+    { project: ['OP', 'WEB'] },
+    { project: ['LOST'] },
+    { project: ['ghost'] },
+    { project: ['web'] },
+    { project: [] },
+    { project: ['WEB'], labels: ['api'] },
+    { project: ['OP'], status: ['doing'] },
   ];
   return [
     boardCase('hand-text-covers-every-field', {
