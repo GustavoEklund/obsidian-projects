@@ -8,6 +8,8 @@ are cut, is described in [RELEASING.md](RELEASING.md).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-01
+
 ### Added
 
 - **Projects.** A board can hold several projects, told apart by their key (`WEB-12` is a card of `WEB`), so no note
@@ -114,7 +116,8 @@ called out here.
 - Live updates: changes made outside the board (CLI, sync, hand edits) appear on the open board.
 - Unit tests, a browser UI test and an end-to-end test inside the real Obsidian.
 
-[Unreleased]: https://github.com/GustavoEklund/obsidian-projects/compare/0.4.0...HEAD
+[Unreleased]: https://github.com/GustavoEklund/obsidian-projects/compare/0.5.0...HEAD
+[0.5.0]: https://github.com/GustavoEklund/obsidian-projects/compare/0.4.0...0.5.0
 [0.4.0]: https://github.com/GustavoEklund/obsidian-projects/compare/0.3.0...0.4.0
 [0.3.0]: https://github.com/GustavoEklund/obsidian-projects/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/GustavoEklund/obsidian-projects/compare/0.1.0...0.2.0
