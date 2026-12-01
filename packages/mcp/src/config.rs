@@ -4,9 +4,10 @@
 //! `{"version": 1, "board": {...}}`), so the plugin, the CLI and this server share one board. The file is edited by hand
 //! and written by several programs, so everything here is tolerant: whatever is invalid falls back to a default instead
 //! of failing, and saving keeps every other setting the plugin stored next to `board`.
+use crate::card::parse_key;
 use crate::error::{Error, Result};
 use crate::jscompat::js_trim;
-use crate::types::{BoardConfig, Column};
+use crate::types::{BoardConfig, Column, PROJECT_PATTERNS, Project};
 use serde_json::{Map, Value};
 use std::path::{Component, Path, PathBuf};
 use unicode_normalization::UnicodeNormalization;
@@ -105,13 +106,66 @@ fn normalize_columns(raw: Option<&Value>) -> Vec<Column> {
     if out.is_empty() { default_columns() } else { out }
 }
 
+/// An emoji can be up to this many code points, so a family or a flag is still one.
+const MAX_EMOJI_CODE_POINTS: usize = 12;
+
+pub fn is_project_pattern(value: &str) -> bool {
+    PROJECT_PATTERNS.contains(&value)
+}
+
+/// `#RRGGBB` in any case becomes lower case; anything else is `None`.
+pub fn clean_color(value: Option<&Value>) -> Option<String> {
+    let text = string_of(value)?;
+    let digits = text.strip_prefix('#')?;
+    (digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit())).then(|| text.to_lowercase())
+}
+
+/// Trimmed, non-empty and short enough to be an icon.
+pub fn clean_emoji(value: Option<&Value>) -> Option<String> {
+    string_of(value).filter(|s| !s.is_empty() && s.chars().count() <= MAX_EMOJI_CODE_POINTS)
+}
+
+fn normalize_projects(raw: Option<&Value>, legacy_prefix: Option<&Value>) -> Vec<Project> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    if let Some(Value::Array(items)) = raw {
+        for item in items {
+            let Value::Object(fields) = item else { continue };
+            let prefix = string_of(fields.get("prefix")).unwrap_or_default().to_uppercase();
+            if !is_valid_prefix(&prefix) || !seen.insert(prefix.clone()) {
+                continue; // keys are unique; the first wins
+            }
+            let name = string_of(fields.get("name")).filter(|n| !n.is_empty()).unwrap_or_else(|| prefix.clone());
+            // Not trimmed, like the TypeScript's `isProjectPattern(r.pattern)`: " dots " is not a pattern.
+            let pattern =
+                fields.get("pattern").and_then(Value::as_str).filter(|p| is_project_pattern(p)).map(str::to_string);
+            let folder =
+                Some(normalize_folder(&string_of(fields.get("folder")).unwrap_or_default())).filter(|f| !f.is_empty());
+            out.push(Project {
+                prefix,
+                name,
+                emoji: clean_emoji(fields.get("emoji")),
+                color: clean_color(fields.get("color")),
+                pattern,
+                folder,
+            });
+        }
+    }
+    if !out.is_empty() {
+        return out;
+    }
+    // A board saved before projects existed (`prefix` at the top level), or nothing usable: one project.
+    let prefix = string_of(legacy_prefix).unwrap_or_default().to_uppercase();
+    let key = if is_valid_prefix(&prefix) { prefix } else { BoardConfig::default().projects[0].prefix.clone() };
+    vec![Project::named_by_key(&key)]
+}
+
 /// A tolerant loader for hand-edited or partially missing settings: whatever is invalid falls back to the default.
 pub fn normalize_config(raw: &Value) -> BoardConfig {
     let defaults = BoardConfig::default();
     let empty = Map::new();
     let fields = raw.as_object().unwrap_or(&empty);
 
-    let prefix = string_of(fields.get("prefix")).unwrap_or_default().to_uppercase();
     let folder = normalize_folder(&string_of(fields.get("folder")).unwrap_or_default());
     let mut members: Vec<String> = Vec::new();
     if let Some(Value::Array(items)) = fields.get("members") {
@@ -125,7 +179,7 @@ pub fn normalize_config(raw: &Value) -> BoardConfig {
     }
     BoardConfig {
         folder: if folder.is_empty() { defaults.folder } else { folder },
-        prefix: if is_valid_prefix(&prefix) { prefix } else { defaults.prefix },
+        projects: normalize_projects(fields.get("projects"), fields.get("prefix")),
         columns: normalize_columns(fields.get("columns")),
         hide_done_after_days: floored(fields.get("hideDoneAfterDays"), 0.0).unwrap_or(defaults.hide_done_after_days),
         me: string_of(fields.get("me")).unwrap_or_default(),
@@ -150,6 +204,50 @@ pub fn is_done_status(config: &BoardConfig, status: &str) -> bool {
 pub fn resolve_column<'a>(config: &'a BoardConfig, id_or_name: &str) -> Option<&'a Column> {
     let needle = js_trim(id_or_name).to_lowercase();
     config.columns.iter().find(|c| c.id == needle || c.name.to_lowercase() == needle)
+}
+
+/// The key of a card without its number: `WEB-12` gives `WEB` (`None` when `key` is not shaped like a key).
+pub fn key_prefix(key: &str) -> Option<&str> {
+    parse_key(key).map(|(prefix, _)| prefix)
+}
+
+/// The project a card key belongs to; `None` when its prefix is not one of the board's projects.
+pub fn project_of<'a>(config: &'a BoardConfig, key: &str) -> Option<&'a Project> {
+    let prefix = key_prefix(key)?;
+    config.projects.iter().find(|p| p.prefix == prefix)
+}
+
+/// A project by key or by display name, trimmed and case-insensitive.
+pub fn resolve_project<'a>(config: &'a BoardConfig, key_or_name: &str) -> Option<&'a Project> {
+    let needle = js_trim(key_or_name).to_lowercase();
+    config.projects.iter().find(|p| p.prefix.to_lowercase() == needle || p.name.to_lowercase() == needle)
+}
+
+/// Where a project's cards live: its own folder, else the board's default.
+pub fn project_folder<'a>(config: &'a BoardConfig, project: &'a Project) -> &'a str {
+    project.folder.as_deref().unwrap_or(&config.folder)
+}
+
+/// Every folder that holds cards, each once, the default folder first and then the projects' in order. Listing a folder
+/// is recursive, so a folder inside another one is already covered and left out (listing both would read its notes twice).
+pub fn card_folders(config: &BoardConfig) -> Vec<String> {
+    let mut all: Vec<&str> = Vec::new();
+    for folder in
+        std::iter::once(config.folder.as_str()).chain(config.projects.iter().map(|p| project_folder(config, p)))
+    {
+        if !all.contains(&folder) {
+            all.push(folder);
+        }
+    }
+    let inside = |folder: &str, other: &str| {
+        other != folder && folder.strip_prefix(other).is_some_and(|rest| rest.starts_with('/'))
+    };
+    all.iter().filter(|f| !all.iter().any(|other| inside(f, other))).map(|f| (*f).to_string()).collect()
+}
+
+/// Whether cards of more than one project can be on the board (so a card should say which one it is in).
+pub fn is_multi_project(config: &BoardConfig) -> bool {
+    config.projects.len() > 1
 }
 
 // --- the vault -----------------------------------------------------------------------------------------------------

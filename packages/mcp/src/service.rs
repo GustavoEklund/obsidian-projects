@@ -24,7 +24,9 @@ use crate::body::{
 use crate::card::{
     count_checklist, is_valid_date, is_valid_key, key_number, new_card_content, normalize_labels, parse_card,
 };
-use crate::config::{display_column, is_done_status, resolve_column};
+use crate::config::{
+    card_folders, display_column, is_done_status, key_prefix, project_folder, resolve_column, resolve_project,
+};
 use crate::error::{Error, Result};
 use crate::frontmatter::{patch_frontmatter, split_frontmatter};
 use crate::jscompat::{is_js_whitespace, iso_string, js_trim, js_trim_end, js_trim_start, number_to_js_string};
@@ -32,7 +34,9 @@ use crate::query::{
     CardFilter, Now, UNASSIGNED, filter_cards, is_archived_done, local_date, rank_for_placement, sort_cards,
 };
 use crate::storage::{Storage, modify_with};
-use crate::types::{BoardConfig, CARD_TYPES, Card, CardPatch, CardType, NewCardInput, PRIORITIES, Placement, Priority};
+use crate::types::{
+    BoardConfig, CARD_TYPES, Card, CardPatch, CardType, NewCardInput, PRIORITIES, Placement, Priority, Project,
+};
 use serde_json::{Number, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -236,7 +240,7 @@ impl<S: Storage> CardService<S> {
     /// Reads every note of the cards folder. A note that cannot be read or is not a card is skipped: one bad note must
     /// not take the board down.
     pub fn scan(&self) -> Result<Vec<Arc<Card>>> {
-        let paths = self.storage.list_markdown(&self.config.folder)?;
+        let paths = self.note_paths()?;
         let read = |path: &String| self.storage.read(path).ok().and_then(|content| parse_card(path, &content));
         let cards: Vec<Card> = if paths.len() < PARALLEL_SCAN_FROM {
             paths.iter().filter_map(read).collect()
@@ -261,6 +265,17 @@ impl<S: Storage> CardService<S> {
             })
         };
         Ok(cards.into_iter().map(Arc::new).collect())
+    }
+
+    /// Every note of every cards folder, each once.
+    fn note_paths(&self) -> Result<Vec<String>> {
+        let mut paths = Vec::new();
+        for folder in card_folders(&self.config) {
+            paths.extend(self.storage.list_markdown(&folder)?);
+        }
+        let mut seen = HashSet::new();
+        paths.retain(|p| seen.insert(p.clone()));
+        Ok(paths)
     }
 
     /// The cards the next key, the next rank and the parent checks look at: the source's, or a fresh scan.
@@ -288,10 +303,40 @@ impl<S: Storage> CardService<S> {
         }
     }
 
-    /// Reads one card's note: `OP-12`, `op-12` and `12` all mean the same card.
+    /// A project by key or name; fails with the valid keys otherwise.
+    pub fn check_project(&self, key_or_name: &str) -> Result<&Project> {
+        resolve_project(&self.config, key_or_name).ok_or_else(|| {
+            Error::validation(format!("Unknown project \"{key_or_name}\" (valid: {})", self.project_keys()))
+        })
+    }
+
+    fn project_keys(&self) -> String {
+        self.config.projects.iter().map(|p| p.prefix.as_str()).collect::<Vec<_>>().join(", ")
+    }
+
+    /// The project a new card goes to: the one asked for, or the only one the board has.
+    pub fn project_for_new(&self, input: Option<&str>) -> Result<&Project> {
+        if let Some(asked) = input.filter(|p| !js_trim(p).is_empty()) {
+            return self.check_project(asked);
+        }
+        match self.config.projects.as_slice() {
+            [only] => Ok(only),
+            _ => Err(Error::validation(format!("Which project is the card for? Pass one of: {}", self.project_keys()))),
+        }
+    }
+
+    /// Reads one card's note: `OP-12`, `op-12` and `12` all mean the same card (`12` only while the board has a single
+    /// project).
     fn read_card(&self, input: &str) -> Result<Card> {
         let key = self.resolve_key(input)?;
-        let direct = format!("{}/{key}.md", self.config.folder);
+        // Where the note should be: its project's folder (the board's default for a key of no project of this board).
+        let folder = self
+            .config
+            .projects
+            .iter()
+            .find(|p| key_prefix(&key) == Some(p.prefix.as_str()))
+            .map_or(self.config.folder.as_str(), |p| project_folder(&self.config, p));
+        let direct = format!("{folder}/{key}.md");
         if let Ok(content) = self.storage.read(&direct)
             && let Some(card) = parse_card(&direct, &content)
             && card.key == key
@@ -311,6 +356,9 @@ impl<S: Storage> CardService<S> {
 
     fn create_now(&self, input: NewCardInput) -> Result<Card> {
         let title = clean_title(&input.title)?;
+        let project = self.project_for_new(input.project.as_deref())?;
+        let prefix = project.prefix.clone();
+        let folder = project_folder(&self.config, project).to_string();
         let status = match &input.status {
             None => self.config.columns[0].id.clone(),
             Some(status) => self.check_status(status)?,
@@ -341,12 +389,12 @@ impl<S: Storage> CardService<S> {
             Some(rank) => rank.clone(),
             None => rank_for_placement(&cards, &self.config, "", &status, &Placement::default())?,
         };
-        let mut n = cards.iter().filter_map(|c| key_number(&c.key, &self.config.prefix)).fold(0.0_f64, f64::max) + 1.0;
+        let mut n = cards.iter().filter_map(|c| key_number(&c.key, &prefix)).fold(0.0_f64, f64::max) + 1.0;
         let body = input.body.clone().unwrap_or_default();
 
         for attempt in 0..MAX_KEY_ATTEMPTS {
-            let key = format!("{}-{}", self.config.prefix, number_to_js_string(n));
-            let path = format!("{}/{key}.md", self.config.folder);
+            let key = format!("{prefix}-{}", number_to_js_string(n));
+            let path = format!("{folder}/{key}.md");
             let card = Card {
                 key,
                 path: path.clone(),
@@ -380,7 +428,7 @@ impl<S: Storage> CardService<S> {
                 // where two writers collided again and again and gave up after eight tries).
                 Err(Error::FileExists(_)) => {
                     std::thread::sleep(collision_pause(attempt));
-                    n = f64::max(n + 1.0, self.highest_key_on_disk()? + 1.0);
+                    n = f64::max(n + 1.0, self.highest_key_on_disk(&prefix)? + 1.0);
                 }
                 Err(e) => return Err(e),
             }
@@ -388,11 +436,11 @@ impl<S: Storage> CardService<S> {
         Err(Error::Format(format!("Could not allocate a free key after {MAX_KEY_ATTEMPTS} attempts")))
     }
 
-    /// The highest number among the note names in the cards folder (file names only, nothing is read).
-    fn highest_key_on_disk(&self) -> Result<f64> {
-        let paths = self.storage.list_markdown(&self.config.folder)?;
+    /// The highest number of this project among the note names in the cards folder (file names only, nothing is read).
+    fn highest_key_on_disk(&self, prefix: &str) -> Result<f64> {
+        let paths = self.note_paths()?;
         let stems = paths.iter().filter_map(|p| p.rsplit('/').next()).filter_map(|name| name.strip_suffix(".md"));
-        Ok(stems.filter_map(|stem| key_number(stem, &self.config.prefix)).fold(0.0_f64, f64::max))
+        Ok(stems.filter_map(|stem| key_number(stem, prefix)).fold(0.0_f64, f64::max))
     }
 
     /// Rewrites the description and comments of a card atomically, against the freshest content, touching nothing
@@ -438,6 +486,9 @@ impl<S: Storage> Board for CardService<S> {
         filter.labels.clone_from(&query.labels);
         if let Some(parent) = query.parent.as_deref().filter(|p| !p.is_empty()) {
             filter.parent = Some(self.resolve_key(parent)?);
+        }
+        for project in &query.project {
+            filter.project.push(self.check_project(project)?.prefix.clone());
         }
         for assignee in &query.assignee {
             let v = js_trim(assignee);
@@ -629,18 +680,32 @@ impl<S: Storage> Board for CardService<S> {
         self.mutate_body(card, |body| remove_comment_from_body(body, comment_id), Some(missing))
     }
 
-    /// `12` becomes `OP-12` with the board's prefix; a full key is upper-cased and validated.
+    /// `12` becomes `OP-12` while the board has a single project; with several, a bare number could be a card of any
+    /// of them, so it has to be written with its key. A full key is upper-cased and validated.
     fn resolve_key(&self, input: &str) -> Result<String> {
         let v = js_trim(input).to_uppercase();
+        let projects = &self.config.projects;
+        let only = match projects.as_slice() {
+            [only] => Some(only),
+            _ => None,
+        };
         if !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) {
-            let n = v.parse::<f64>().unwrap_or(f64::INFINITY);
-            return Ok(format!("{}-{}", self.config.prefix, number_to_js_string(n)));
+            let n = number_to_js_string(v.parse::<f64>().unwrap_or(f64::INFINITY));
+            return match only {
+                Some(only) => Ok(format!("{}-{n}", only.prefix)),
+                None => Err(Error::validation(format!(
+                    "\"{input}\" could be a card of any project ({}); write its key, like {}-{n}",
+                    self.project_keys(),
+                    projects[0].prefix
+                ))),
+            };
         }
         if !is_valid_key(&v) {
-            return Err(Error::validation(format!(
-                "\"{input}\" is not a card key (expected {}-123 or 123)",
-                self.config.prefix
-            )));
+            let example = match only {
+                Some(only) => format!("{}-123 or 123", only.prefix),
+                None => format!("{}-123", projects[0].prefix),
+            };
+            return Err(Error::validation(format!("\"{input}\" is not a card key (expected {example})")));
         }
         Ok(v)
     }

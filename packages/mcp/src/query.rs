@@ -13,6 +13,7 @@
 //! - [`parse_timestamp_ms`] understands the ISO 8601 forms that `Date.parse` accepts without consulting the time zone.
 //!   For the legacy forms V8 also accepts (`Oct 14 2026`, a date-time with no offset, ...) it returns `None`, which the
 //!   archiving rule reads as "not archived", the same as for any text that is not a date.
+use crate::config::key_prefix;
 use crate::error::{Error, Result};
 use crate::jscompat::{civil_from_days, days_from_civil};
 use crate::types::{BoardConfig, Card, CardType, Column, PRIORITIES, Placement, Priority};
@@ -39,6 +40,8 @@ pub struct CardFilter {
     /// Matches cards having ANY of these labels.
     pub labels: Vec<String>,
     pub parent: Option<String>,
+    /// Matches cards of ANY of these projects, by key (`WEB`).
+    pub project: Vec<String>,
 }
 
 // --- JavaScript string semantics ----------------------------------------------------------------------------------
@@ -155,6 +158,9 @@ impl<'f> PreparedFilter<'f> {
         if let Some(parent) = &self.parent
             && card.parent.as_deref() != Some(parent.as_str())
         {
+            return false;
+        }
+        if !f.project.is_empty() && !f.project.iter().any(|p| p == key_prefix(&card.key).unwrap_or("")) {
             return false;
         }
         if !self.words.is_empty() {

@@ -242,7 +242,8 @@ async fn the_list_of_tools_stays_small_because_every_session_pays_for_it() {
     let tools = tools_json(&client).await;
     let bytes = serde_json::to_string(&tools).unwrap().len();
     println!("tools/list: {bytes} bytes for {} tools (about {} tokens)", tools.len(), bytes * 10 / 36);
-    assert!(bytes <= 5600, "tools/list is {bytes} bytes (it was 5,412 when this budget was set)");
+    // 5,412 bytes before projects; the `project` argument of `list_cards` and `create_card` costs about 280 more.
+    assert!(bytes <= 5750, "tools/list is {bytes} bytes (it was 5,691 when this budget was set)");
     let read_only = connect(FakeBoard::sample(), true).await;
     let read_only_bytes = serde_json::to_string(&tools_json(&read_only).await).unwrap().len();
     assert!(read_only_bytes < bytes / 2, "a read-only server tells the agent much less: {read_only_bytes} vs {bytes}");

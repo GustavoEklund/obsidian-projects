@@ -1,9 +1,11 @@
 //! Properties of the board configuration, whatever JSON it is given.
 use oprojects_mcp::config::{
-    column_by_id, display_column, is_done_status, is_valid_prefix, normalize_config, normalize_folder, resolve_column,
+    clean_color, clean_emoji, column_by_id, display_column, is_done_status, is_multi_project, is_project_pattern,
+    is_valid_prefix, key_prefix, normalize_config, normalize_folder, project_of, resolve_column, resolve_project,
     slugify_column_id,
 };
-use oprojects_mcp::types::BoardConfig;
+use oprojects_mcp::types::{BoardConfig, Project};
+use oprojects_mcp::types::{PROJECT_COLORS, PROJECT_PATTERNS};
 use proptest::prelude::*;
 use serde_json::{Map, Value, json};
 
@@ -69,7 +71,16 @@ proptest! {
     #[test]
     fn normalize_config_never_panics_and_always_returns_a_valid_config(raw in json_value()) {
         let config = normalize_config(&raw);
-        prop_assert!(is_valid_prefix(&config.prefix), "prefix {:?}", config.prefix);
+        prop_assert!(!config.projects.is_empty());
+        for project in &config.projects {
+            prop_assert!(is_valid_prefix(&project.prefix), "prefix {:?}", project.prefix);
+            prop_assert!(!project.name.is_empty());
+            prop_assert!(project.color.as_deref().is_none_or(|c| c.len() == 7 && c == c.to_lowercase()));
+            prop_assert!(project.pattern.as_deref().is_none_or(is_project_pattern));
+            prop_assert!(project.emoji.as_deref().is_none_or(|e| !e.is_empty() && e.chars().count() <= 12));
+        }
+        let keys: std::collections::HashSet<&str> = config.projects.iter().map(|p| p.prefix.as_str()).collect();
+        prop_assert_eq!(keys.len(), config.projects.len(), "project keys must be unique");
         prop_assert!(!config.folder.is_empty());
         prop_assert!(!config.folder.split('/').any(|p| p == ".." || p == "." || p.is_empty()));
         prop_assert!(!config.columns.is_empty());
@@ -96,7 +107,7 @@ proptest! {
         let config = normalize_config(&raw);
         let value = serde_json::to_value(&config).unwrap();
         let keys: Vec<&str> = value.as_object().unwrap().keys().map(String::as_str).collect();
-        prop_assert_eq!(keys, ["folder", "prefix", "columns", "hideDoneAfterDays", "me", "members"]);
+        prop_assert_eq!(keys, ["folder", "projects", "columns", "hideDoneAfterDays", "me", "members"]);
         let back: BoardConfig = serde_json::from_value(value).unwrap();
         prop_assert_eq!(back, config);
     }
@@ -175,9 +186,9 @@ fn trimming_follows_javascript_not_rust() {
 
 #[test]
 fn an_upper_cased_prefix_uses_unicode_case_mapping_like_javascript() {
-    assert_eq!(normalize_config(&json!({"prefix": "web"})).prefix, "WEB");
+    assert_eq!(normalize_config(&json!({"prefix": "web"})).projects, [Project::named_by_key("WEB")]);
     // "ß".toUpperCase() is "SS" in JavaScript: valid, so the prefix becomes "SS".
-    assert_eq!(normalize_config(&json!({"prefix": "ß"})).prefix, "SS");
+    assert_eq!(normalize_config(&json!({"prefix": "ß"})).projects, [Project::named_by_key("SS")]);
 }
 
 #[test]
@@ -201,7 +212,7 @@ fn unknown_keys_and_prototype_pollution_attempts_are_ignored() {
     )
     .unwrap();
     let config = normalize_config(&raw);
-    assert_eq!(config.prefix, "OK");
+    assert_eq!(config.projects, [Project::named_by_key("OK")]);
     assert_eq!(serde_json::to_value(&config).unwrap().as_object().unwrap().len(), 6);
 }
 
@@ -214,4 +225,129 @@ fn the_documented_examples_slugify_as_expected() {
     for nothing in ["", "   ", "!!!", "日本語", "---", "🙂"] {
         assert_eq!(slugify_column_id(nothing), "column");
     }
+}
+
+// --- projects -------------------------------------------------------------------------------------------------------
+
+fn projects_of(raw: Value) -> Vec<Project> {
+    normalize_config(&json!({ "projects": raw })).projects
+}
+
+fn project(prefix: &str, name: &str) -> Project {
+    Project { name: name.into(), ..Project::named_by_key(prefix) }
+}
+
+#[test]
+fn the_default_board_has_one_project() {
+    assert_eq!(BoardConfig::default().projects, [Project::named_by_key("OP")]);
+    assert_eq!(normalize_config(&json!(null)), BoardConfig::default());
+    assert_eq!(normalize_config(&BoardConfig::default().into_json()), BoardConfig::default());
+}
+
+trait IntoJson {
+    fn into_json(self) -> Value;
+}
+
+impl IntoJson for BoardConfig {
+    fn into_json(self) -> Value {
+        serde_json::to_value(self).unwrap()
+    }
+}
+
+#[test]
+fn projects_keep_their_name_emoji_colour_and_pattern_in_order() {
+    let projects = projects_of(json!([
+        {"prefix": "web", "name": " Website ", "emoji": " 🌐 ", "color": "#0072B2", "pattern": "grid"},
+        {"prefix": "API"}
+    ]));
+    assert_eq!(
+        projects,
+        [
+            Project {
+                prefix: "WEB".into(),
+                name: "Website".into(),
+                emoji: Some("🌐".into()),
+                color: Some("#0072b2".into()),
+                pattern: Some("grid".into()),
+                folder: None,
+            },
+            Project::named_by_key("API"),
+        ]
+    );
+}
+
+#[test]
+fn what_is_not_a_project_and_a_repeated_key_are_dropped_and_the_first_wins() {
+    let none_usable = projects_of(json!([null, 7, "x", {"prefix": "bad key"}, {"name": "no key"}, {"prefix": "A"}]));
+    assert_eq!(none_usable, BoardConfig::default().projects);
+    let repeated =
+        projects_of(json!([{"prefix": "WEB", "name": "One"}, {"prefix": "web", "name": "Two"}, {"prefix": "API"}]));
+    assert_eq!(repeated, [project("WEB", "One"), Project::named_by_key("API")]);
+}
+
+#[test]
+fn the_old_prefix_is_the_fallback_when_no_project_is_usable_and_never_beats_a_usable_project() {
+    assert_eq!(normalize_config(&json!({"projects": [], "prefix": "old"})).projects, [Project::named_by_key("OLD")]);
+    assert_eq!(normalize_config(&json!({"projects": "nope"})).projects, BoardConfig::default().projects);
+    assert_eq!(
+        normalize_config(&json!({"prefix": "old", "projects": [{"prefix": "WEB"}]})).projects,
+        [Project::named_by_key("WEB")]
+    );
+}
+
+#[test]
+fn a_colour_that_is_not_rrggbb_a_pattern_it_does_not_know_and_a_long_emoji_are_ignored() {
+    for color in
+        [json!("red"), json!("#fff"), json!("#12345g"), json!("0072b2"), json!(7), json!(null), json!("#0072b2 x")]
+    {
+        assert_eq!(projects_of(json!([{"prefix": "WEB", "color": color}])), [Project::named_by_key("WEB")], "{color}");
+    }
+    for pattern in [json!("plaid"), json!(""), json!(7), json!(null), json!("DOTS"), json!(" dots ")] {
+        assert_eq!(
+            projects_of(json!([{"prefix": "WEB", "pattern": pattern}])),
+            [Project::named_by_key("WEB")],
+            "{pattern}"
+        );
+    }
+    for emoji in [json!(""), json!("   "), json!("a".repeat(13)), json!(7), json!(null)] {
+        assert_eq!(projects_of(json!([{"prefix": "WEB", "emoji": emoji}])), [Project::named_by_key("WEB")], "{emoji}");
+    }
+}
+
+#[test]
+fn an_emoji_is_counted_in_code_points_so_a_family_or_a_flag_still_fits() {
+    assert_eq!(clean_emoji(Some(&json!("👨‍👩‍👧‍👦"))).as_deref(), Some("👨‍👩‍👧‍👦"));
+    assert_eq!(clean_emoji(Some(&json!("🇧🇷"))).as_deref(), Some("🇧🇷"));
+    assert!(clean_emoji(Some(&json!("1".repeat(12)))).is_some());
+    assert!(clean_emoji(Some(&json!("1".repeat(13)))).is_none());
+    assert!(clean_emoji(None).is_none());
+}
+
+#[test]
+fn the_suggested_colours_and_patterns_are_all_valid_and_distinct() {
+    for color in PROJECT_COLORS {
+        assert_eq!(clean_color(Some(&json!(color))).as_deref(), Some(color));
+    }
+    assert_eq!(PROJECT_COLORS.iter().collect::<std::collections::HashSet<_>>().len(), PROJECT_COLORS.len());
+    for pattern in PROJECT_PATTERNS {
+        assert!(is_project_pattern(pattern));
+    }
+}
+
+#[test]
+fn a_project_is_looked_up_by_the_key_of_a_card_or_by_its_key_or_name() {
+    let config = normalize_config(
+        &json!({"projects": [{"prefix": "WEB", "name": "Website"}, {"prefix": "API", "name": "Café API"}]}),
+    );
+    assert_eq!(project_of(&config, "API-7").map(|p| p.name.as_str()), Some("Café API"));
+    assert_eq!(project_of(&config, "WEB-1").map(|p| p.prefix.as_str()), Some("WEB"));
+    for key in ["OLD-1", "not a key", "web-1", ""] {
+        assert!(project_of(&config, key).is_none(), "{key}");
+    }
+    assert_eq!(key_prefix("WEB-12"), Some("WEB"));
+    assert_eq!(key_prefix("web-12"), None);
+    assert_eq!(resolve_project(&config, " web ").map(|p| p.prefix.as_str()), Some("WEB"));
+    assert_eq!(resolve_project(&config, "CAFÉ api").map(|p| p.prefix.as_str()), Some("API"));
+    assert!(resolve_project(&config, "nope").is_none() && resolve_project(&config, "").is_none());
+    assert!(is_multi_project(&config) && !is_multi_project(&BoardConfig::default()));
 }

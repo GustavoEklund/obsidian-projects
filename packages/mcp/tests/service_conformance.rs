@@ -39,6 +39,7 @@ fn priority(v: &Value) -> Priority {
 fn new_card(input: &Value) -> NewCardInput {
     NewCardInput {
         title: string(&input["title"]),
+        project: optional_string(input, "project"),
         status: optional_string(input, "status"),
         card_type: input.get("type").map(card_type),
         priority: input.get("priority").map(priority),
@@ -90,6 +91,7 @@ fn query(q: &Value) -> CardQuery {
         assignee: strings(q, "assignee"),
         labels: strings(q, "labels"),
         parent: optional_string(q, "parent"),
+        project: strings(q, "project"),
         include_archived: q.get("includeArchived").and_then(Value::as_bool).unwrap_or(false),
     }
 }

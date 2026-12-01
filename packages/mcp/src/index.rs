@@ -17,6 +17,10 @@
 //! - **A cards folder that does not exist yet** (a fresh vault, before its first card) is not a reason to go blind: the
 //!   closest folder above it is watched until it appears, and the cards folder is then watched and looked at in full. The
 //!   same goes for a cards folder that is deleted and made again.
+//! - **Several cards folders.** A project may keep its cards in a folder of its own (see `Project::folder`); the index
+//!   follows each folder the board uses ([`card_folders`]) with one watcher and lists them all when it reconciles. Each
+//!   folder is attached, lost and found again on its own, as the single cards folder always was; a folder that is
+//!   missing never makes the others wait.
 //! - **Read your writes.** The service tells the index about its own writes ([`CardIndex::refresh_path`]), which looks at
 //!   that note right away; the event that follows finds nothing new and changes nothing.
 //! - **No torn reads.** Everything is updated under one lock, and a snapshot is taken under it: a reader sees the index
@@ -29,6 +33,7 @@
 //! its own copy of its text (nothing keeps a whole note alive), and the board order is sorted once and reused until
 //! something changes.
 use crate::card::parse_card;
+use crate::config::card_folders;
 use crate::error::Error;
 use crate::query::sort_cards;
 use crate::service::CardSource;
@@ -148,16 +153,15 @@ pub struct CardIndex {
     first_load_timeout: Duration,
 }
 
-/// The file-system watcher and what it is watching. It lives on the worker thread, so it stops with it.
-struct Watching {
-    watcher: RecommendedWatcher,
-    /// Where the watcher reports to, kept to be able to build a new watcher.
-    events: Sender<Message>,
+/// One cards folder that is being followed.
+struct FolderWatch {
+    /// The folder as the vault names it (`Cards`): what the paths of its notes start with.
+    name: String,
+    /// The cards folder, as the vault spells it on disk.
+    folder: PathBuf,
     /// The cards folder has just been attached: look at everything once more a tick later, in case the first look came
     /// before the watch was really delivering.
     second_look: bool,
-    /// The cards folder, as the vault spells it.
-    folder: PathBuf,
     /// Whether the cards folder itself is being watched. Until it exists (a vault whose first card is yet to be made), the
     /// closest folder above it is watched instead, only to hear it appear.
     attached: bool,
@@ -167,32 +171,35 @@ struct Watching {
     roots: Vec<PathBuf>,
 }
 
-impl Watching {
-    /// Brings the watches in line with the disk: watches the cards folder when it exists and is not watched yet, forgets it
-    /// when it was deleted. Returns `true` when the cards folder has just become watched, which means notes may have been
-    /// written before the watch began and the caller should look at everything.
-    fn follow_folder(&mut self) -> bool {
-        if self.attached && !self.folder.is_dir() {
-            // The folder went away. A watch on it may be dead without saying so (a handle on Windows, a stream on macOS),
-            // and a new watch for a folder of the same name can be answered "already watching" by a stale entry. So the
-            // whole watcher goes, and a fresh one is built when the folder is there again.
-            match new_watcher(self.events.clone()) {
-                Some(fresh) => self.watcher = fresh,
-                None => {
-                    let _ = self.watcher.unwatch(&self.folder);
-                }
-            }
-            self.above = None;
-            self.second_look = false;
-            self.attached = false;
+impl FolderWatch {
+    fn new(vault: &Path, name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            folder: vault.join(name),
+            second_look: false,
+            attached: false,
+            above: None,
+            roots: Vec::new(),
         }
+    }
+
+    /// Forgets the watches: the watcher that held them is gone.
+    fn forget(&mut self) {
+        self.above = None;
+        self.second_look = false;
+        self.attached = false;
+    }
+
+    /// Watches the cards folder when it exists and is not watched yet. Returns `true` when it has just become watched,
+    /// which means notes may have been written before the watch began and the caller should look at everything.
+    fn follow(&mut self, watcher: &mut RecommendedWatcher) -> bool {
         if self.attached {
             return false;
         }
-        if !self.try_attach() {
+        if !self.try_attach(watcher) {
             // Not there: listen one level up so its creation is noticed, then check again in case it came in between.
-            self.watch_above();
-            if !self.try_attach() {
+            self.watch_above(watcher);
+            if !self.try_attach(watcher) {
                 return false;
             }
         }
@@ -200,8 +207,8 @@ impl Watching {
         true
     }
 
-    fn try_attach(&mut self) -> bool {
-        if self.watcher.watch(&self.folder, RecursiveMode::Recursive).is_err() {
+    fn try_attach(&mut self, watcher: &mut RecommendedWatcher) -> bool {
+        if watcher.watch(&self.folder, RecursiveMode::Recursive).is_err() {
             return false;
         }
         self.roots = vec![self.folder.clone()];
@@ -214,13 +221,72 @@ impl Watching {
         true
     }
 
-    fn watch_above(&mut self) {
+    fn watch_above(&mut self, watcher: &mut RecommendedWatcher) {
         let Some(nearest) = self.folder.ancestors().skip(1).find(|dir| dir.is_dir()) else {
             return;
         };
-        if self.above.as_deref() != Some(nearest) && self.watcher.watch(nearest, RecursiveMode::NonRecursive).is_ok() {
+        if self.above.as_deref() != Some(nearest) && watcher.watch(nearest, RecursiveMode::NonRecursive).is_ok() {
             self.above = Some(nearest.to_path_buf());
         }
+    }
+
+    /// The vault-relative path (`Cards/OP-1.md`) of a path the watcher reported, or `None` when it is not a note this
+    /// folder holds: not markdown, hidden (editors' temp files, `.trash`), or outside the folder.
+    fn relative_note(&self, path: &Path) -> Option<String> {
+        relative_note(path, &self.roots, &self.name)
+    }
+}
+
+/// The file-system watcher and what it is watching: one watcher for every cards folder (the board's default one and the
+/// projects' own). It lives on the worker thread, so it stops with it.
+struct Watching {
+    watcher: RecommendedWatcher,
+    /// Where the watcher reports to, kept to be able to build a new watcher.
+    events: Sender<Message>,
+    folders: Vec<FolderWatch>,
+}
+
+impl Watching {
+    /// Brings the watches in line with the disk: watches each cards folder that exists and is not watched yet, forgets
+    /// the ones that were deleted. Returns `true` when a cards folder has just become watched.
+    fn follow_folders(&mut self) -> bool {
+        if self.folders.iter().any(|f| f.attached && !f.folder.is_dir()) {
+            // A folder went away. A watch on it may be dead without saying so (a handle on Windows, a stream on macOS),
+            // and a new watch for a folder of the same name can be answered "already watching" by a stale entry. So the
+            // whole watcher goes, and a fresh one is built (with every other folder watched again) when the folder is
+            // there again.
+            match new_watcher(self.events.clone()) {
+                Some(fresh) => {
+                    self.watcher = fresh;
+                    self.folders.iter_mut().for_each(FolderWatch::forget);
+                }
+                None => {
+                    for folder in self.folders.iter_mut().filter(|f| f.attached && !f.folder.is_dir()) {
+                        let _ = self.watcher.unwatch(&folder.folder);
+                        folder.forget();
+                    }
+                }
+            }
+        }
+        let mut attached = false;
+        for folder in &mut self.folders {
+            attached |= folder.follow(&mut self.watcher);
+        }
+        attached
+    }
+
+    fn any_attached(&self) -> bool {
+        self.folders.iter().any(|f| f.attached)
+    }
+
+    /// The notes of the cards folders that a reported path stands for.
+    fn relative_note(&self, path: &Path) -> Option<String> {
+        self.folders.iter().find_map(|f| f.relative_note(path))
+    }
+
+    /// Whether a folder was just attached and has not had its second look yet; the second looks are taken.
+    fn take_second_look(&mut self) -> bool {
+        self.folders.iter_mut().fold(false, |any, f| std::mem::take(&mut f.second_look) | any)
     }
 }
 
@@ -338,9 +404,13 @@ impl Shared {
     /// changed (a failed listing must never empty the index), and the caller should try again soon.
     fn reconcile(&self) -> bool {
         let started = self.tickets.load(Ordering::SeqCst);
-        let Ok(listing) = self.storage.list_stamped(&self.config.folder) else {
-            return false;
-        };
+        let mut listing = Vec::new();
+        for folder in card_folders(&self.config) {
+            let Ok(part) = self.storage.list_stamped(&folder) else {
+                return false;
+            };
+            listing.extend(part);
+        }
         let wanted: Vec<(String, Option<Stamp>)>;
         let gone: Vec<String>;
         {
@@ -369,8 +439,12 @@ impl Shared {
         true
     }
 
-    fn has_notes(&self) -> bool {
-        !locked(&self.state).entries.is_empty()
+    /// Whether the index holds a note of this cards folder.
+    fn has_notes_in(&self, folder: &str) -> bool {
+        locked(&self.state)
+            .entries
+            .keys()
+            .any(|path| path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')))
     }
 
     fn finish_first_load(&self) {
@@ -427,8 +501,8 @@ fn worker(shared: &Shared, receiver: &mpsc::Receiver<Message>, options: &IndexOp
         match receiver.recv_timeout(wait) {
             Ok(Message::Changed(paths)) => {
                 if let Some(w) = watching.as_mut() {
-                    rescan |= follow_folder(shared, w);
-                    pending.extend(paths.iter().filter_map(|p| relative_note(p, &w.roots, &shared.config.folder)));
+                    rescan |= follow_folders(shared, w);
+                    pending.extend(paths.iter().filter_map(|p| w.relative_note(p)));
                 }
                 if !pending.is_empty() || rescan {
                     first_pending_at.get_or_insert_with(Instant::now);
@@ -440,7 +514,7 @@ fn worker(shared: &Shared, receiver: &mpsc::Receiver<Message>, options: &IndexOp
             }
             Ok(Message::Rescan) => {
                 if let Some(w) = watching.as_mut() {
-                    follow_folder(shared, w);
+                    follow_folders(shared, w);
                 }
                 rescan = true;
             }
@@ -465,10 +539,11 @@ fn worker(shared: &Shared, receiver: &mpsc::Receiver<Message>, options: &IndexOp
                         // notes. Looking is one `stat`, so do it on a timer instead of trusting every back end. A
                         // folder that is not there while the index still holds notes means those notes are gone.
                         if let Some(w) = watching.as_mut() {
-                            let moved = follow_folder(shared, w);
-                            // The second look a tick after the folder was attached (see `Watching::second_look`).
-                            let second_look = !moved && std::mem::take(&mut w.second_look);
-                            if moved || second_look || (!w.attached && shared.has_notes()) {
+                            let moved = follow_folders(shared, w);
+                            // The second look a tick after a folder was attached (see `FolderWatch::second_look`).
+                            let second_look = !moved && w.take_second_look();
+                            let orphaned = w.folders.iter().any(|f| !f.attached && shared.has_notes_in(&f.name));
+                            if moved || second_look || orphaned {
                                 rescan = true;
                             }
                         }
@@ -479,15 +554,15 @@ fn worker(shared: &Shared, receiver: &mpsc::Receiver<Message>, options: &IndexOp
     }
 }
 
-/// [`Watching::follow_folder`], keeping the `watching` statistic true to what happened. Returns whether the notes
-/// should be looked at again: the cards folder has just become watched (notes may have been written before the watch
+/// [`Watching::follow_folders`], keeping the `watching` statistic true to what happened. Returns whether the notes
+/// should be looked at again: a cards folder has just become watched (notes may have been written before the watch
 /// began) or has just gone away (the notes in it are gone, and some back ends do not say so note by note).
-fn follow_folder(shared: &Shared, watching: &mut Watching) -> bool {
-    let attached_before = watching.attached;
-    let just_attached = watching.follow_folder();
-    let changed = watching.attached != attached_before;
+fn follow_folders(shared: &Shared, watching: &mut Watching) -> bool {
+    let before: Vec<bool> = watching.folders.iter().map(|f| f.attached).collect();
+    let just_attached = watching.follow_folders();
+    let changed = watching.folders.iter().map(|f| f.attached).ne(before.iter().copied());
     if changed {
-        locked(&shared.state).watching = watching.attached;
+        locked(&shared.state).watching = watching.any_attached();
     }
     just_attached || changed
 }
@@ -571,19 +646,12 @@ impl CardIndex {
         // The watcher goes first, so a change made while the vault loads is not lost: it queues up behind the load.
         let watching = options.watch_vault_root.as_deref().and_then(|vault| {
             let watcher = new_watcher(sender.clone())?;
-            let mut watching = Watching {
-                watcher,
-                events: sender.clone(),
-                second_look: false,
-                folder: vault.join(&shared.config.folder),
-                attached: false,
-                above: None,
-                roots: Vec::new(),
-            };
-            watching.follow_folder();
+            let folders = card_folders(&shared.config).iter().map(|name| FolderWatch::new(vault, name)).collect();
+            let mut watching = Watching { watcher, events: sender.clone(), folders };
+            watching.follow_folders();
             Some(watching)
         });
-        locked(&shared.state).watching = watching.as_ref().is_some_and(|w| w.attached);
+        locked(&shared.state).watching = watching.as_ref().is_some_and(Watching::any_attached);
 
         let handle = {
             let shared = Arc::clone(&shared);

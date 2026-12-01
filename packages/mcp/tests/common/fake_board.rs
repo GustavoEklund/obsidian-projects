@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use oprojects_mcp::api::{Board, CardQuery, CommentInput};
 use oprojects_mcp::card::apply_patch;
-use oprojects_mcp::config::resolve_column;
+use oprojects_mcp::config::{resolve_column, resolve_project};
 use oprojects_mcp::error::{Error, Result};
 use oprojects_mcp::query::{CardFilter, UNASSIGNED, filter_cards, sort_cards};
 use oprojects_mcp::types::{
@@ -136,6 +136,14 @@ impl FakeBoard {
         })
     }
 
+    /// The key of a project named by key or by name.
+    fn project(&self, name: &str) -> Result<&str> {
+        resolve_project(&self.config, name).map(|p| p.prefix.as_str()).ok_or_else(|| {
+            let valid: Vec<&str> = self.config.projects.iter().map(|p| p.prefix.as_str()).collect();
+            Error::validation(format!("Unknown project \"{name}\" (valid: {})", valid.join(", ")))
+        })
+    }
+
     fn edit(&self, key: &str, change: impl FnOnce(&mut Card) -> Result<()>) -> Result<Card> {
         let at = self.position(key)?;
         let mut cards = self.cards.lock().unwrap();
@@ -168,6 +176,9 @@ impl Board for FakeBoard {
         for status in &query.status {
             filter.status.push(self.column(status)?);
         }
+        for project in &query.project {
+            filter.project.push(self.project(project)?.to_string());
+        }
         for who in &query.assignee {
             filter.assignee.push(match who.to_lowercase().as_str() {
                 "none" => UNASSIGNED.to_string(),
@@ -197,9 +208,27 @@ impl Board for FakeBoard {
             Some(status) => self.column(status)?,
             None => self.config.columns[0].id.clone(),
         };
+        let prefix = match input.project.as_deref() {
+            Some(project) => self.project(project)?.to_string(),
+            None if self.config.projects.len() == 1 => self.config.projects[0].prefix.clone(),
+            None => {
+                let keys: Vec<&str> = self.config.projects.iter().map(|p| p.prefix.as_str()).collect();
+                return Err(Error::validation(format!(
+                    "Which project is the card for? Pass one of: {}",
+                    keys.join(", ")
+                )));
+            }
+        };
         let mut cards = self.cards.lock().unwrap();
-        let n = cards.iter().filter_map(|c| c.key.strip_prefix("OP-")?.parse::<u32>().ok()).max().unwrap_or(0) + 1;
+        let n = cards
+            .iter()
+            .filter_map(|c| c.key.strip_prefix(&format!("{prefix}-"))?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
         let mut new = card(n, &status, input.title.trim());
+        new.key = format!("{prefix}-{n}");
+        new.path = format!("Cards/{}.md", new.key);
         new.card_type = input.card_type.unwrap_or(CardType::Task);
         new.priority = input.priority.unwrap_or(Priority::Medium);
         new.assignee = input.assignee;

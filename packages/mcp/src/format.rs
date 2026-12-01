@@ -16,9 +16,10 @@
 use std::borrow::Borrow;
 use std::fmt::Write;
 
+use crate::config::{key_prefix, project_folder};
 use crate::jscompat::number_to_js_string;
 use crate::query::{DueState, Now, due_state, group_by_column};
-use crate::types::{BoardConfig, Card};
+use crate::types::{BoardConfig, Card, Project};
 
 /// How many cards `list_cards` returns when the caller does not say.
 pub const DEFAULT_LIMIT: usize = 50;
@@ -167,6 +168,18 @@ pub fn card_block(card: &Card, config: &BoardConfig, now: &Now) -> String {
     out
 }
 
+/// A project as the agent reads it: `WEB "Website" 🌐`. The name is left out when it is the key itself.
+pub fn project_label(project: &Project) -> String {
+    let mut out = project.prefix.clone();
+    if project.name != project.prefix {
+        let _ = write!(out, " {}", quote(&project.name));
+    }
+    if let Some(emoji) = &project.emoji {
+        let _ = write!(out, " {emoji}");
+    }
+    out
+}
+
 /// The answer of `board_summary`. `visible` are the cards on the board (old done cards already hidden), `hidden_done`
 /// how many old done cards are not among them.
 pub fn board_summary<C: Borrow<Card> + Clone>(
@@ -178,12 +191,15 @@ pub fn board_summary<C: Borrow<Card> + Clone>(
     let overdue = visible.iter().map(as_card).filter(|c| due_state(c, config, now) == Some(DueState::Overdue)).count();
     let unassigned = visible.iter().map(as_card).filter(|c| present(&c.assignee).is_none()).count();
 
+    // One project: it names the board. Several: the board says which ones, and a line per project follows.
+    let (heading, folder) = match config.projects.as_slice() {
+        [only] => (project_label(only), project_folder(config, only)),
+        many => (many.iter().map(|p| p.prefix.as_str()).collect::<Vec<_>>().join(", "), config.folder.as_str()),
+    };
     let mut out = String::new();
     let _ = write!(
         out,
-        "Board {} (folder {}): {} card{}, {} overdue, {} unassigned",
-        config.prefix,
-        config.folder,
+        "Board {heading} (folder {folder}): {} card{}, {} overdue, {} unassigned",
         visible.len(),
         if visible.len() == 1 { "" } else { "s" },
         overdue,
@@ -191,6 +207,24 @@ pub fn board_summary<C: Borrow<Card> + Clone>(
     );
     if !config.me.is_empty() {
         let _ = write!(out, ". Me: {}", config.me);
+    }
+    if config.projects.len() > 1 {
+        let mut others = visible.len();
+        for project in &config.projects {
+            let count =
+                visible.iter().map(as_card).filter(|c| key_prefix(&c.key) == Some(project.prefix.as_str())).count();
+            others -= count;
+            // A project that keeps its cards somewhere else than the default says where.
+            let _ = write!(out, "\nProject {}", project_label(project));
+            let folder = project_folder(config, project);
+            if folder != config.folder {
+                let _ = write!(out, " (folder {folder})");
+            }
+            let _ = write!(out, ": {count} card{}", if count == 1 { "" } else { "s" });
+        }
+        if others > 0 {
+            let _ = write!(out, "\nOther projects: {others} card{}", if others == 1 { "" } else { "s" });
+        }
     }
     for group in group_by_column(visible, config) {
         let count = group.cards.len();

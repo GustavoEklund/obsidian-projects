@@ -103,7 +103,7 @@ fn the_boards_prefix_folder_and_columns_come_from_the_plugins_data_file() {
             "columns":[{"id":"backlog","name":"Backlog"},{"id":"shipped","name":"Shipped","done":true}]}}"#,
     );
     let board = open_vault(dir.path(), watching()).unwrap();
-    assert_eq!(board.config().prefix, "ACME");
+    assert_eq!(board.config().projects[0].prefix, "ACME");
     assert_eq!(board.config().folder, "Work/Items");
     assert_eq!(board.config().me, "Ana");
     assert_eq!(board.config().columns.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["backlog", "shipped"]);
@@ -340,7 +340,7 @@ fn it_works_as_the_arc_dyn_board_the_tools_are_given() {
     let key = handle.join().unwrap();
     assert_eq!(board.resolve_key("1").unwrap(), key);
     assert_eq!(board.list().unwrap().len(), 1);
-    assert_eq!(board.config().prefix, "OP");
+    assert_eq!(board.config().projects[0].prefix, "OP");
 }
 
 #[test]
@@ -352,4 +352,128 @@ fn dropping_the_board_leaves_the_vault_alone() {
     assert!(dir.path().join("Cards/OP-1.md").is_file());
     let reopened = open_vault(dir.path(), watching()).unwrap();
     assert_eq!(reopened.list().unwrap()[0].title, "Stays");
+}
+
+// --- projects -------------------------------------------------------------------------------------------------------
+
+const TWO_PROJECTS: &str = r##"{"board": {"projects": [
+    {"prefix": "WEB", "name": "Website", "emoji": "🌐", "color": "#0072B2", "pattern": "dots"},
+    {"prefix": "API", "name": "Public API"}
+]}}"##;
+
+#[test]
+fn a_board_with_two_projects_numbers_each_on_its_own_and_every_reader_sees_every_card() {
+    let (_keep, root) = {
+        let dir = temp_vault();
+        let root = dir.path().to_path_buf();
+        (dir, root)
+    };
+    write_data(&root, TWO_PROJECTS);
+    let board = open_vault(&root, watching()).unwrap();
+    assert_eq!(board.config().projects.len(), 2);
+
+    let ask = |title: &str, project: Option<&str>| {
+        board.create(NewCardInput {
+            title: title.into(),
+            project: project.map(str::to_string),
+            ..NewCardInput::default()
+        })
+    };
+    assert_eq!(ask("Landing page", Some("WEB")).unwrap().key, "WEB-1");
+    assert_eq!(ask("Rate limits", Some("api")).unwrap().key, "API-1");
+    assert_eq!(ask("Pricing", Some("Website")).unwrap().key, "WEB-2");
+    assert_eq!(ask("Pagination", Some("Public API")).unwrap().key, "API-2");
+    assert!(ask("Nowhere", None).unwrap_err().to_string().contains("Which project"));
+    assert!(ask("Nowhere", Some("OPS")).unwrap_err().to_string().contains("Unknown project \"OPS\" (valid: WEB, API)"));
+
+    // The index is told about our own writes: the next read sees them, in one folder, whatever the project.
+    let mut all = keys(board.as_ref());
+    all.sort();
+    assert_eq!(all, ["API-1", "API-2", "WEB-1", "WEB-2"]);
+    let web = board.find(&CardQuery { project: vec!["web".into()], ..CardQuery::default() }).unwrap();
+    assert_eq!(web.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["WEB-1", "WEB-2"]);
+    assert!(root.join("Cards/WEB-1.md").is_file() && root.join("Cards/API-2.md").is_file());
+}
+
+#[test]
+fn a_bare_number_is_refused_with_several_projects_and_means_the_only_project_otherwise() {
+    let dir = temp_vault();
+    write_data(dir.path(), TWO_PROJECTS);
+    let board = open_vault(dir.path(), watching()).unwrap();
+    assert_eq!(
+        board.resolve_key("12").unwrap_err().to_string(),
+        "\"12\" could be a card of any project (WEB, API); write its key, like WEB-12"
+    );
+    assert_eq!(board.resolve_key(" api-12 ").unwrap(), "API-12");
+    assert_eq!(board.resolve_key("nope").unwrap_err().to_string(), "\"nope\" is not a card key (expected WEB-123)");
+
+    let single = temp_vault();
+    write_data(single.path(), r#"{"board": {"prefix": "web"}}"#);
+    let board = open_vault(single.path(), watching()).unwrap();
+    assert_eq!(board.resolve_key("12").unwrap(), "WEB-12");
+    assert_eq!(
+        board.resolve_key("nope").unwrap_err().to_string(),
+        "\"nope\" is not a card key (expected WEB-123 or 123)"
+    );
+}
+
+#[test]
+fn notes_another_program_writes_for_each_project_show_up_in_the_index() {
+    let dir = temp_vault();
+    write_data(dir.path(), TWO_PROJECTS);
+    let board = open_vault(dir.path(), watching()).unwrap();
+    write_card(dir.path(), &sample_card("API-7", "todo", "V"));
+    write_card(dir.path(), &sample_card("WEB-3", "doing", "V"));
+    assert!(eventually(PATIENCE, || {
+        board.find(&CardQuery { project: vec!["API".into()], ..CardQuery::default() }).is_ok_and(|c| c.len() == 1)
+            && board
+                .find(&CardQuery { project: vec!["WEB".into()], ..CardQuery::default() })
+                .is_ok_and(|c| c.len() == 1)
+    }));
+    // The next number of a project continues after what the other program wrote.
+    let next = board
+        .create(NewCardInput { title: "After".into(), project: Some("API".into()), ..NewCardInput::default() })
+        .unwrap();
+    assert_eq!(next.key, "API-8");
+}
+
+#[test]
+fn a_project_with_its_own_folder_gets_its_cards_there_and_every_card_is_still_found() {
+    let dir = temp_vault();
+    let root = dir.path();
+    write_data(
+        root,
+        r#"{"board": {"folder": "Cards", "projects": [{"prefix": "WEB", "folder": "Repos/web/board"}, {"prefix": "API"}]}}"#,
+    );
+    let board = open_vault(root, watching()).unwrap();
+    let make = |title: &str, project: &str| {
+        board
+            .create(NewCardInput { title: title.into(), project: Some(project.into()), ..NewCardInput::default() })
+            .unwrap()
+    };
+    assert_eq!(make("Landing page", "WEB").path, "Repos/web/board/WEB-1.md");
+    assert_eq!(make("Rate limits", "API").path, "Cards/API-1.md");
+    assert!(root.join("Repos/web/board/WEB-1.md").is_file() && root.join("Cards/API-1.md").is_file());
+
+    // `get` goes straight to the project's folder, and the list holds both.
+    assert_eq!(board.get("web-1").unwrap().title, "Landing page");
+    assert_eq!(board.get("API-1").unwrap().title, "Rate limits");
+    let mut all = keys(board.as_ref());
+    all.sort();
+    assert_eq!(all, ["API-1", "WEB-1"]);
+
+    // A note somebody moved out of its project's folder is still found, by looking for it.
+    fs::create_dir_all(root.join("Cards/archive")).unwrap();
+    fs::rename(root.join("Repos/web/board/WEB-1.md"), root.join("Cards/archive/WEB-1.md")).unwrap();
+    assert!(
+        eventually(PATIENCE, || board.get("WEB-1").is_ok_and(|c| c.path == "Cards/archive/WEB-1.md")),
+        "{:?}",
+        board.get("WEB-1")
+    );
+
+    // A card of a project this board does not have is looked for in the default folder first.
+    write_card(root, &sample_card("OLD-5", "todo", "V"));
+    assert_eq!(board.get("OLD-5").unwrap().key, "OLD-5");
+    assert_eq!(make("Webhooks", "api").key, "API-2");
+    assert_eq!(make("Pricing", "web").key, "WEB-2", "the highest number counts wherever the other cards are");
 }

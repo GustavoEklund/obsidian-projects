@@ -49,7 +49,7 @@ pub fn debug(message: impl AsRef<str>) {
 pub async fn serve_stdio(board: Arc<dyn Board>, options: &ServerOptions, updates: Updates) -> anyhow::Result<()> {
     debug(format!(
         "serving board {} ({} columns), read-only: {}, comment author: {}",
-        board.config().prefix,
+        board.config().projects.iter().map(|p| p.prefix.as_str()).collect::<Vec<_>>().join(", "),
         board.config().columns.len(),
         options.read_only,
         options.author

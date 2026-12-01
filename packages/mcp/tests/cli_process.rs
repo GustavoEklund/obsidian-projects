@@ -101,7 +101,7 @@ fn a_whole_session_on_a_real_vault() {
     assert!(run(d, &["rm", "2"]).out.contains("(in .trash)"));
     assert_eq!(json(d, &["list", "--json"]).as_array().unwrap().len(), 1);
     assert!(d.join(".trash/WEB-2.md").is_file());
-    assert_eq!(json(d, &["config", "--json"])["prefix"], "WEB");
+    assert_eq!(json(d, &["config", "--json"])["projects"][0]["prefix"], "WEB");
 }
 
 #[test]
@@ -263,4 +263,41 @@ fn today_is_the_date_where_the_user_is() {
         let due = serde_json::from_str::<Value>(&added.out).unwrap()["due"].as_str().unwrap().to_string();
         assert!(due == before || due == after, "{zone}: due {due}, expected {before} (or {after} across midnight)");
     }
+}
+
+#[test]
+fn several_projects_on_one_board_through_the_real_binary() {
+    let dir = temp_vault();
+    let d = dir.path();
+    let data = d.join(".obsidian/plugins/obsidian-projects/data.json");
+    std::fs::create_dir_all(data.parent().unwrap()).unwrap();
+    std::fs::write(
+        &data,
+        r#"{"board": {"projects": [{"prefix": "WEB", "name": "Website", "emoji": "🌐"}, {"prefix": "API", "name": "Public API"}], "me": "Ana"}}"#,
+    )
+    .unwrap();
+
+    let config = run(d, &["config"]);
+    assert!(config.out.contains("projects WEB (Website), API (Public API)"), "{}", config.out);
+
+    assert_eq!(json(d, &["add", "--project", "web", "Landing page", "--json"])["key"], "WEB-1");
+    assert_eq!(json(d, &["add", "--project", "Public API", "Rate limits", "--json"])["key"], "API-1");
+    let missing = run(d, &["add", "No project"]);
+    assert_eq!(
+        (missing.code, missing.err.as_str()),
+        (1, "error: Which project is the card for? Pass one of: WEB, API\n")
+    );
+    let bare = run(d, &["show", "1"]);
+    assert_eq!(bare.code, 1);
+    assert!(bare.err.contains("could be a card of any project (WEB, API)"), "{}", bare.err);
+
+    let web = json(d, &["list", "--project", "WEB", "--json"]);
+    assert_eq!(web.as_array().unwrap().iter().map(|c| c["key"].as_str().unwrap()).collect::<Vec<_>>(), ["WEB-1"]);
+    assert_eq!(json(d, &["list", "--project", "web,api", "--json"]).as_array().unwrap().len(), 2);
+    assert_eq!(run(d, &["list", "--project", "ops"]).code, 1);
+
+    // `init --prefix` renames the key of the first project only.
+    assert!(run(d, &["init", "--prefix", "site", "--force"]).out.contains("SITE-<n>, API-<n>"));
+    assert_eq!(json(d, &["config", "--json"])["projects"][0]["name"], "Website");
+    assert_eq!(json(d, &["config", "--json"])["projects"][0]["prefix"], "SITE");
 }

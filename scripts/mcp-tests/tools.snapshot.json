@@ -46,6 +46,10 @@
         "title": {
           "type": "string"
         },
+        "project": {
+          "description": "Key or name. Required when the board has several projects.",
+          "type": "string"
+        },
         "status": {
           "description": "Column id or name. Default: the first column.",
           "type": "string"
@@ -220,6 +224,13 @@
         "parent": {
           "description": "Parent (epic) key.",
           "type": "string"
+        },
+        "project": {
+          "description": "Keys or names.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "text": {
           "description": "Words to find in title, description, labels and comments, ignoring case and accents.",

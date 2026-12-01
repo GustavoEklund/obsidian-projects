@@ -275,11 +275,28 @@ pub fn instructions(config: &BoardConfig, read_only: bool) -> String {
         .map(|c| format!("{} \"{}\"{}", c.id, c.name, if c.done { " (done)" } else { "" }))
         .collect::<Vec<_>>()
         .join(", ");
+    let first = &config.projects[0].prefix;
+    let (what, keys) = if config.projects.len() > 1 {
+        let projects = config
+            .projects
+            .iter()
+            .map(|p| if p.name == p.prefix { p.prefix.clone() } else { format!("{} \"{}\"", p.prefix, p.name) })
+            .collect::<Vec<_>>()
+            .join(", ");
+        (
+            format!("as a board of several projects: {projects}"),
+            format!(
+                "Keys look like {first}-12: always write the key, a bare 12 could be a card of any project. \
+                 create_card needs its project, and list_cards filters by project."
+            ),
+        )
+    } else {
+        ("as a board".to_string(), format!("Keys look like {first}-12 (a bare 12 works)."))
+    };
     let mut text = format!(
-        "Cards of an Obsidian vault, as a board. Keys look like {p}-12 (a bare 12 works). Columns: {columns}. \
+        "Cards of an Obsidian vault, {what}. {keys} Columns: {columns}. \
          Descriptions and comments are Markdown. Dates: YYYY-MM-DD, today, tomorrow, +3d, +2w. \
-         Start with board_summary, and filter list_cards instead of reading cards one by one.",
-        p = config.prefix
+         Start with board_summary, and filter list_cards instead of reading cards one by one."
     );
     if !config.me.is_empty() {
         text.push_str(&format!(" \"me\" means {}.", config.me));
@@ -397,6 +414,7 @@ fn drop_null(property: &mut Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Project;
     use serde_json::json;
 
     fn compacted(schema: Value, keep_null: &[&str]) -> Value {
@@ -508,15 +526,29 @@ mod tests {
 
     #[test]
     fn the_instructions_describe_the_board() {
-        let config = BoardConfig { prefix: "BAAS".into(), ..BoardConfig::default() };
+        let config = BoardConfig { projects: vec![Project::named_by_key("BAAS")], ..BoardConfig::default() };
         let text = instructions(&config, false);
-        assert!(text.contains("Keys look like BAAS-12"), "{text}");
+        assert!(text.contains("as a board. Keys look like BAAS-12 (a bare 12 works)."), "{text}");
         assert!(
             text.contains("todo \"To Do\", doing \"In Progress\", review \"Review\", done \"Done\" (done)"),
             "{text}"
         );
         assert!(!text.contains("\"me\" means"), "no one is configured as me: {text}");
         assert!(!text.contains("read-only"));
+    }
+
+    #[test]
+    fn the_instructions_list_the_projects_and_say_a_bare_number_is_ambiguous_when_there_are_several() {
+        let named = Project { name: "Website".into(), ..Project::named_by_key("WEB") };
+        let config = BoardConfig { projects: vec![named, Project::named_by_key("API")], ..BoardConfig::default() };
+        let text = instructions(&config, false);
+        assert!(text.contains("as a board of several projects: WEB \"Website\", API."), "{text}");
+        assert!(
+            text.contains("Keys look like WEB-12: always write the key, a bare 12 could be a card of any project."),
+            "{text}"
+        );
+        assert!(text.contains("create_card needs its project"), "{text}");
+        assert!(!text.contains("(a bare 12 works)"), "{text}");
     }
 
     #[test]

@@ -3,8 +3,8 @@ mod common;
 
 use common::{assert_json_eq, fixture};
 use oprojects_mcp::config::{
-    column_by_id, display_column, is_done_status, is_valid_prefix, normalize_config, normalize_folder, resolve_column,
-    slugify_column_id,
+    card_folders, column_by_id, display_column, is_done_status, is_multi_project, is_valid_prefix, key_prefix,
+    normalize_config, normalize_folder, project_folder, project_of, resolve_column, resolve_project, slugify_column_id,
 };
 use serde_json::{Value, json};
 
@@ -36,11 +36,48 @@ fn replays_the_whole_corpus() {
                     other => panic!("unknown helper {other}"),
                 }
             }
+            "folders" => {
+                let op = case.id.split(':').nth(1).unwrap();
+                let config = normalize_config(&case.input["raw"]);
+                match op {
+                    "all" => json!(card_folders(&config)),
+                    "of" => {
+                        let prefix = case.input["prefix"].as_str().unwrap();
+                        let project =
+                            config.projects.iter().find(|p| p.prefix == prefix).expect("the corpus names a project");
+                        json!(project_folder(&config, project))
+                    }
+                    other => panic!("unknown folders helper {other}"),
+                }
+            }
+            "project" => {
+                let op = case.id.split(':').nth(1).unwrap();
+                let config = normalize_config(&case.input["raw"]);
+                let key = case.input["key"].as_str().unwrap_or_default();
+                let project = |p: Option<&oprojects_mcp::types::Project>| {
+                    p.map_or(Value::Null, |p| serde_json::to_value(p).unwrap())
+                };
+                match op {
+                    "multi" => json!(is_multi_project(&config)),
+                    "prefix" => key_prefix(key).map_or(Value::Null, |p| json!(p)),
+                    "of" => project(project_of(&config, key)),
+                    "resolve" => project(resolve_project(&config, case.input["needle"].as_str().unwrap())),
+                    other => panic!("unknown project helper {other}"),
+                }
+            }
             other => panic!("unknown kind of case: {other}"),
         };
         assert_json_eq(&case.id, &got, &case.expected);
     }
-    for kind in ["prefix", "slug", "folder", "normalize", "helper"] {
-        assert!(counts.get(kind).copied().unwrap_or(0) > 100, "few {kind} cases: {counts:?}");
+    for (kind, at_least) in [
+        ("prefix", 100),
+        ("slug", 100),
+        ("folder", 100),
+        ("normalize", 100),
+        ("helper", 100),
+        ("project", 50),
+        ("folders", 50),
+    ] {
+        assert!(counts.get(kind).copied().unwrap_or(0) > at_least, "few {kind} cases: {counts:?}");
     }
 }

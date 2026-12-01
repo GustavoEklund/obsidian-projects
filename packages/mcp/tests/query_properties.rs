@@ -89,7 +89,7 @@ fn card_fields() -> impl Strategy<Value = Card> {
 fn cards() -> impl Strategy<Value = Vec<Card>> {
     prop::collection::vec(card_fields(), 0..14).prop_map(|mut list| {
         for (i, card) in list.iter_mut().enumerate() {
-            card.key = format!("OP-{}", i + 1);
+            card.key = format!("{}-{}", if i % 3 == 2 { "WEB" } else { "OP" }, i + 1);
             card.path = format!("Cards/{}.md", card.key);
         }
         list
@@ -105,8 +105,9 @@ fn filter() -> impl Strategy<Value = CardFilter> {
         prop::collection::vec(prop::sample::select(vec!["Ana", "bruno", UNASSIGNED, "ZOE"]), 0..3),
         prop::collection::vec(prop::sample::select(vec!["api", "UX", "cafe"]), 0..3),
         prop::option::of(prop::sample::select(vec!["OP-1", "op-2"])),
+        prop::collection::vec(prop::sample::select(vec!["OP", "WEB", "GHOST"]), 0..3),
     )
-        .prop_map(|(text, status, ty, pr, assignee, labels, parent)| CardFilter {
+        .prop_map(|(text, status, ty, pr, assignee, labels, parent, project)| CardFilter {
             text,
             status: status.into_iter().map(str::to_owned).collect(),
             card_type: ty,
@@ -114,6 +115,7 @@ fn filter() -> impl Strategy<Value = CardFilter> {
             assignee: assignee.into_iter().map(str::to_owned).collect(),
             labels: labels.into_iter().map(str::to_owned).collect(),
             parent: parent.map(str::to_owned),
+            project: project.into_iter().map(str::to_owned).collect(),
         })
 }
 
@@ -156,6 +158,7 @@ proptest! {
             assignee: if a.assignee.is_empty() { b.assignee.clone() } else { a.assignee.clone() },
             labels: if a.labels.is_empty() { b.labels.clone() } else { a.labels.clone() },
             parent: a.parent.clone().or(b.parent.clone()),
+            project: if a.project.is_empty() { b.project.clone() } else { a.project.clone() },
         };
         let wide: HashSet<String> = keys(filter_cards(&cards, &a, &config())).into_iter().collect();
         for key in keys(filter_cards(&cards, &narrow, &config())) {

@@ -52,6 +52,29 @@ CPU), and `stat`-ing every file per call is too slow as well. So the server keep
   server looks at the folder once a second, rebuilds its watcher when the folder goes away, and the periodic
   reconciliation (every 60 seconds) heals whatever is still missed.
 
+## Projects
+
+A board holds one or more projects (`board.projects` in the plugin's `data.json`, which every program reads). A project is
+a key (`WEB`), a name and, optionally, an emoji, a colour, a pattern and a folder; the colour and the pattern are for the
+plugin, which draws them, and the server only keeps them. A card belongs to the project its key starts with (`WEB-12` is a
+card of `WEB`), so no note says which project it is in and a board with several projects needs no migration of its cards.
+An old `data.json` that has `prefix` and no `projects` reads as one project named after the key.
+
+- **Keys.** Numbers are per project. A bare `12` means the card of the only project while the board has one; with several it
+  could be a card of any of them, so it is refused with a message that says to write the key, and `create_card` asks which
+  project (`project`, a key or a name) instead of guessing. `list_cards` takes `project` too, and `board_summary` counts the
+  cards of each project. The server's instructions list the projects and say all this once, at the start.
+- **Folders.** `board.folder` is the default folder, for every project that has none of its own (`project.folder`, for a
+  project that lives elsewhere, such as a repository linked into the vault). A card is created in its project's folder and
+  `get` looks there first, then everywhere. The index follows every folder the board uses with one watcher: each folder is
+  attached, lost and found again on its own, a folder that does not exist yet is waited for one level up, and a folder
+  inside another one is not listed twice (listing is recursive). The default folder always counts, even when no project uses
+  it, so cards that stay there keep showing up.
+- **No hot reload.** The configuration is read once, when the server starts. A project added in Obsidian is not known to a
+  server that is already running: restart it (the agent's session) to see it. This is the same as for the columns.
+- **Moving a card to another project** would mean a new key, and with it every `parent:` and `[[link]]` that names the old one.
+  It is not offered; create the card in the other project and delete the first.
+
 ## Writing
 
 Writes are atomic (temp file and rename), queued per file so two writes to one note never interleave, and refuse to
@@ -136,7 +159,7 @@ pieces, in `src/activity.rs`, `src/watch.rs` and `src/channel.rs`:
 
 ## Safety
 
-`--read-only` removes every write tool. Writes never touch anything outside the vault's cards folder. The server makes no
+`--read-only` removes every write tool. Writes never touch anything outside the vault's cards folders. The server makes no
 network requests of its own. `watch` only reads notes and writes to stdout.
 
 ## Tools

@@ -90,6 +90,7 @@ const FILTER: &[Opt] = &[
     text("assignee").short('a').multiple(),
     text("label").short('l').multiple(),
     text("parent"),
+    text("project").multiple(),
     text("query").short('q'),
     flag("mine"),
     flag("all"),
@@ -112,20 +113,21 @@ pub const COMMANDS: &[Command] = &[
         name: "add",
         aliases: &["new", "create"],
         summary: "Create a card",
-        usage: "oprojects add <title…> [-t type] [-p priority] [-s status] [-a assignee] [-l label,…] [--due date] [--estimate n] [--parent KEY] [--body text|-]",
+        usage: "oprojects add <title…> [--project KEY] [-t type] [-p priority] [-s status] [-a assignee] [-l label,…] [--due date] [--estimate n] [--parent KEY] [--body text|-]",
         examples: &[
             "oprojects add Fix the login redirect -t bug -p high -a ana --due +3d",
+            "oprojects add --project WEB \"Write release notes\" -s doing",
             "oprojects add \"Write release notes\" -s doing -l docs,release",
             "echo \"Steps to reproduce…\" | oprojects add Crash on save -t bug --body -",
         ],
-        options: &[FIELDS],
+        options: &[FIELDS, &[text("project")]],
         run: add,
     },
     Command {
         name: "list",
         aliases: &["ls"],
         summary: "List cards (hides done cards older than the board setting; --all shows them)",
-        usage: "oprojects list [-s status] [-t type] [-p priority] [-a assignee|none|me] [-l label] [--parent KEY] [-q text] [--mine] [--all]",
+        usage: "oprojects list [-s status] [-t type] [-p priority] [-a assignee|none|me] [-l label] [--parent KEY] [--project KEY] [-q text] [--mine] [--all]",
         examples: &[
             "oprojects ls --mine",
             "oprojects ls -s doing -s review",
@@ -365,6 +367,7 @@ fn select_cards(ctx: &Ctx, args: &Parsed) -> Result<Vec<Arc<Card>>, Failure> {
         assignee,
         labels: split_csv(&args.list("label")),
         parent: args.text("parent").filter(|p| !p.is_empty()).map(str::to_string),
+        project: split_csv(&args.list("project")),
         include_archived: args.flag("all"),
     };
     let cards = ctx.svc.find(&query)?;
@@ -396,6 +399,7 @@ fn add(ctx: &mut Ctx, args: &Parsed) -> CmdResult {
     let body = read_body(ctx, args.text("body"))?;
     if let Some(error) = bad_choice(fields.card_type.as_deref(), fields.priority.as_deref()) {
         clean_title(&title)?;
+        ctx.svc.project_for_new(args.text("project"))?;
         if let Some(status) = &fields.status {
             ctx.svc.check_status(status)?;
         }
@@ -403,6 +407,7 @@ fn add(ctx: &mut Ctx, args: &Parsed) -> CmdResult {
     }
     let input = NewCardInput {
         title,
+        project: args.text("project").map(str::to_string),
         status: fields.status,
         card_type: fields.card_type.as_deref().and_then(CardType::parse),
         priority: fields.priority.as_deref().and_then(Priority::parse),
@@ -705,10 +710,21 @@ fn config(ctx: &mut Ctx, _args: &Parsed) -> CmdResult {
         })
         .collect();
     let me = if c.me.is_empty() { paint.paint(Style::Gray, "(not set)") } else { c.me.clone() };
+    let projects: Vec<String> = c
+        .projects
+        .iter()
+        .map(|p| {
+            let named = if p.name == p.prefix { p.prefix.clone() } else { format!("{} ({})", p.prefix, p.name) };
+            match &p.folder {
+                Some(folder) => format!("{named} in {folder}/"),
+                None => named,
+            }
+        })
+        .collect();
     let lines = [
         format!("{} {}", paint.paint(Style::Gray, "vault   "), ctx.root.display()),
         format!("{} {}", paint.paint(Style::Gray, "folder  "), c.folder),
-        format!("{} {}", paint.paint(Style::Gray, "prefix  "), c.prefix),
+        format!("{} {}", paint.paint(Style::Gray, "projects"), projects.join(", ")),
         format!("{} {me}", paint.paint(Style::Gray, "me      ")),
         format!("{} {}", paint.paint(Style::Gray, "columns "), columns.join(" → ")),
     ];
@@ -737,8 +753,14 @@ fn init(ctx: &mut Ctx, args: &Parsed) -> CmdResult {
         Value::Object(fields) => fields,
         _ => Map::new(),
     };
-    if let Some(prefix) = prefix.as_deref().filter(|p| !p.is_empty()) {
-        raw.insert("prefix".into(), prefix.into());
+    // `--prefix` is the key of the board's first (default) project; the others stay as they are.
+    if let Some(prefix) = prefix.as_deref().filter(|p| !p.is_empty())
+        && let Some(Value::Object(first)) = raw.get_mut("projects").and_then(|p| p.get_mut(0))
+    {
+        if first.get("name") == first.get("prefix") {
+            first.insert("name".into(), prefix.into());
+        }
+        first.insert("prefix".into(), prefix.into());
     }
     if let Some(folder) = folder {
         let normalized = normalize_folder(folder);
@@ -751,10 +773,11 @@ fn init(ctx: &mut Ctx, args: &Parsed) -> CmdResult {
         raw.insert("me".into(), me.into());
     }
     let config = normalize_config(&Value::Object(raw));
+    let keys: Vec<&str> = config.projects.iter().map(|p| p.prefix.as_str()).collect();
     if exists && prefix.is_none() && folder.is_none() && me.is_none() {
         let text = format!(
             "Board already set up ({} in {}/). Nothing to do.\n",
-            ctx.paint.paint(Style::Bold, &config.prefix),
+            ctx.paint.paint(Style::Bold, &keys.join(", ")),
             config.folder
         );
         ctx.out(&text);
@@ -766,7 +789,7 @@ fn init(ctx: &mut Ctx, args: &Parsed) -> CmdResult {
     let text = format!(
         "{}: cards are {} notes in {}\nNext: {}  then  {}\n",
         paint.paint(Style::Green, "Board ready"),
-        paint.paint(Style::Bold, &format!("{}-<n>", config.prefix)),
+        paint.paint(Style::Bold, &keys.iter().map(|k| format!("{k}-<n>")).collect::<Vec<_>>().join(", ")),
         paint.paint(Style::Bold, &format!("{}/", config.folder)),
         paint.paint(Style::Cyan, "oprojects add \"My first card\""),
         paint.paint(Style::Cyan, "oprojects board"),

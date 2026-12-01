@@ -4,7 +4,7 @@ use oprojects_mcp::config::{
     PLUGIN_DATA_PATH, PLUGIN_ID, find_vault_root, has_board_config, load_board_config, normalize_config, resolve_path,
     save_board_config, vault_from_env,
 };
-use oprojects_mcp::types::BoardConfig;
+use oprojects_mcp::types::{BoardConfig, Project};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -265,7 +265,7 @@ mod load_board_config_tests {
             .to_string(),
         );
         let config = load_board_config(&root);
-        assert_eq!(config.prefix, "WEB");
+        assert_eq!(config.projects, [Project::named_by_key("WEB")]);
         assert_eq!(config.folder, "Work/Board");
         assert_eq!(config.me, "Ana");
         assert_eq!(config.hide_done_after_days, 14);
@@ -279,7 +279,7 @@ mod load_board_config_tests {
     fn crlf_is_fine_json_and_a_bom_is_not() {
         let (_keep, root) = temp();
         write_data(&root, "{\r\n  \"board\": { \"prefix\": \"CRLF\" }\r\n}\r\n");
-        assert_eq!(load_board_config(&root).prefix, "CRLF");
+        assert_eq!(load_board_config(&root).projects, [Project::named_by_key("CRLF")]);
     }
 
     #[test]
@@ -324,7 +324,7 @@ mod save_board_config_tests {
         let keys: Vec<&str> = data.as_object().unwrap().keys().map(String::as_str).collect();
         assert_eq!(keys, ["version", "ui", "board", "z"], "board stays where it was");
         assert_eq!(data["ui"], json!({"drawerWidth": 480}));
-        assert_eq!(data["board"]["prefix"], "NEW");
+        assert_eq!(data["board"]["projects"][0]["prefix"], "NEW");
     }
 
     #[test]
@@ -344,7 +344,7 @@ mod save_board_config_tests {
         let (_keep, root) = temp();
         write_data(&root, "{ not json");
         save_board_config(&root, &normalize_config(&json!({"prefix": "FIX"}))).unwrap();
-        assert_eq!(load_board_config(&root).prefix, "FIX");
+        assert_eq!(load_board_config(&root).projects, [Project::named_by_key("FIX")]);
     }
 
     #[test]

@@ -107,6 +107,10 @@ pub struct ListCards {
     pub labels: Vec<String>,
     /// Parent (epic) key.
     pub parent: Option<String>,
+    /// Keys or names.
+    #[serde(default, deserialize_with = "one_or_many")]
+    #[schemars(with = "Vec<String>")]
+    pub project: Vec<String>,
     /// Words to find in title, description, labels and comments, ignoring case and accents.
     pub text: Option<String>,
     /// Include done cards older than the archive limit.
@@ -127,6 +131,8 @@ pub struct KeyArgs {
 #[serde(deny_unknown_fields)]
 pub struct CreateCard {
     pub title: String,
+    /// Key or name. Required when the board has several projects.
+    pub project: Option<String>,
     /// Column id or name. Default: the first column.
     pub status: Option<String>,
     #[serde(rename = "type")]
@@ -256,6 +262,7 @@ pub fn list_cards(board: &dyn Board, args: ListCards) -> Result<String> {
         assignee: args.assignee,
         labels: args.labels,
         parent: none_if_blank(args.parent),
+        project: args.project,
         include_archived: args.include_archived,
     };
     let found = board.find(&query)?;
@@ -272,6 +279,7 @@ pub fn create_card(board: &dyn Board, args: CreateCard) -> Result<String> {
     let due = args.due.map(|d| parse_due(&d, today_of(board))).transpose()?;
     let card = board.create(NewCardInput {
         title: args.title,
+        project: args.project,
         status: none_if_blank(args.status),
         card_type: args.card_type.map(Into::into),
         priority: args.priority.map(Into::into),

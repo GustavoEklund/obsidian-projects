@@ -25,6 +25,8 @@ pub struct CardQuery {
     pub assignee: Vec<String>,
     pub labels: Vec<String>,
     pub parent: Option<String>,
+    /// Project keys or names.
+    pub project: Vec<String>,
     /// Include done cards older than the board's archive limit (hidden by default).
     pub include_archived: bool,
 }
@@ -65,7 +67,8 @@ pub trait Board: Send + Sync {
 
     fn remove_comment(&self, key: &str, comment_id: &str) -> Result<Card>;
 
-    /// `12` becomes `OP-12` with the board's prefix; a full key is upper-cased and validated.
+    /// `12` becomes `OP-12` while the board has a single project (with several it is ambiguous and rejected); a full
+    /// key is upper-cased and validated.
     fn resolve_key(&self, input: &str) -> Result<String>;
 
     /// Today's date (`YYYY-MM-DD`) in the user's local time, for relative due dates such as `+3d`.

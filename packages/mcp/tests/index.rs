@@ -5,11 +5,13 @@ mod common;
 use common::vaults::{
     PATIENCE, eventually, make_all_old, sample_card, temp_vault, try_write_card, write_card, write_vault_cards,
 };
+use oprojects_mcp::config::normalize_config;
 use oprojects_mcp::error::Result;
 use oprojects_mcp::index::{CardIndex, IndexOptions};
 use oprojects_mcp::service::CardSource;
 use oprojects_mcp::storage::{FsStorage, Stamp, Storage};
 use oprojects_mcp::types::BoardConfig;
+use serde_json::json;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -880,4 +882,156 @@ fn a_note_that_cannot_be_read_is_skipped_and_picked_up_when_it_can() {
     make_old(&locked);
     index.reconcile();
     assert_eq!(keys(&index), ["OP-1", "OP-2"]);
+}
+
+// --- several cards folders ------------------------------------------------------------------------------------------
+
+/// A board whose `WEB` project keeps its cards in `Repos/web/board` and whose `API` project uses the default `Cards`.
+fn two_folders() -> BoardConfig {
+    normalize_config(&json!({
+        "projects": [{"prefix": "WEB", "folder": "Repos/web/board"}, {"prefix": "API"}]
+    }))
+}
+
+fn start_board(root: &Path, config: BoardConfig, watch: bool, reconcile_every: Duration) -> Arc<CardIndex> {
+    CardIndex::start(
+        Arc::new(FsStorage::new(root)),
+        config,
+        IndexOptions {
+            reconcile_every,
+            debounce: Duration::from_millis(30),
+            watch_vault_root: watch.then(|| root.to_path_buf()),
+            first_load_timeout: PATIENCE,
+        },
+    )
+}
+
+fn card_in(folder: &str, key: &str) -> oprojects_mcp::types::Card {
+    let mut card = sample_card(key, "todo", "V");
+    card.path = format!("{folder}/{key}.md");
+    card
+}
+
+#[test]
+fn the_cards_of_every_folder_the_board_uses_are_loaded() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-1"));
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    write_card(dir.path(), &card_in("Elsewhere", "OLD-1")); // no project uses this folder
+    let index = start_board(dir.path(), two_folders(), false, Duration::from_millis(40));
+    let mut found = keys(&index);
+    found.sort();
+    assert_eq!(found, ["API-1", "WEB-1"]);
+}
+
+#[test]
+fn a_card_written_in_a_projects_own_folder_shows_up_through_the_watcher() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-1"));
+    let index = start_board(dir.path(), two_folders(), true, Duration::from_secs(3600));
+    assert!(index.stats().watching);
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-2"));
+    write_card(dir.path(), &card_in("Cards", "API-2"));
+    assert!(
+        eventually(PATIENCE, || {
+            let mut found = keys(&index);
+            found.sort();
+            found == ["API-1", "API-2", "WEB-1", "WEB-2"]
+        }),
+        "{:?}",
+        keys(&index)
+    );
+    // A change in place is seen too, in either folder.
+    let mut changed = card_in("Repos/web/board", "WEB-1");
+    changed.title = "Renamed".into();
+    write_card(dir.path(), &changed);
+    assert!(eventually(PATIENCE, || titles(&index).contains(&"Renamed".to_string())), "{:?}", titles(&index));
+}
+
+#[test]
+fn a_projects_folder_that_appears_later_is_picked_up_while_the_others_keep_working() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    let index = start_board(dir.path(), two_folders(), true, Duration::from_secs(3600));
+    assert_eq!(keys(&index), ["API-1"]);
+    assert!(index.stats().watching, "the default folder is there and watched");
+
+    // The project's folder (and the three above it) are made now, with its first card.
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-1"));
+    assert!(
+        eventually(PATIENCE, || {
+            let mut found = keys(&index);
+            found.sort();
+            found == ["API-1", "WEB-1"]
+        }),
+        "{:?}",
+        keys(&index)
+    );
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-2"));
+    write_card(dir.path(), &card_in("Cards", "API-2"));
+    assert!(eventually(PATIENCE, || index.len() == 4), "{:?}", keys(&index));
+}
+
+#[test]
+fn a_missing_folder_does_not_stop_the_index_from_following_the_others_and_is_not_rescanned_forever() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    let index = start_board(dir.path(), two_folders(), true, Duration::from_secs(3600));
+    write_card(dir.path(), &card_in("Cards", "API-2"));
+    assert!(eventually(PATIENCE, || keys(&index) == ["API-1", "API-2"]), "{:?}", keys(&index));
+    // The project folder never appears. Give the worker a few ticks: it must not spend them re-reading the notes.
+    let before = index.stats().reconciles;
+    std::thread::sleep(Duration::from_millis(2500));
+    assert!(index.stats().reconciles <= before + 1, "{} then {}", before, index.stats().reconciles);
+}
+
+#[test]
+fn deleting_one_folder_forgets_its_cards_and_the_other_folder_is_still_followed() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-1"));
+    let reconcile_every = if cfg!(windows) { Duration::from_secs(2) } else { Duration::from_secs(3600) };
+    let index = start_board(dir.path(), two_folders(), true, reconcile_every);
+    assert!(index.wait_until_loaded(PATIENCE));
+    assert_eq!(index.len(), 2);
+
+    fs::remove_dir_all(dir.path().join("Repos/web/board")).unwrap();
+    assert!(eventually(PATIENCE, || keys(&index) == ["API-1"]), "{:?}", keys(&index));
+    // The watcher was rebuilt when the folder went away: the folder that stayed must still be heard.
+    write_card(dir.path(), &card_in("Cards", "API-2"));
+    assert!(eventually(PATIENCE, || keys(&index) == ["API-1", "API-2"]), "{:?}", keys(&index));
+    // And the deleted one, made again, comes back.
+    write_card(dir.path(), &card_in("Repos/web/board", "WEB-2"));
+    assert!(eventually(PATIENCE, || index.len() == 3), "{:?}", keys(&index));
+}
+
+#[test]
+fn a_folder_inside_another_one_is_not_counted_twice() {
+    let dir = temp_vault();
+    write_card(dir.path(), &card_in("Cards/web", "WEB-1"));
+    write_card(dir.path(), &card_in("Cards", "API-1"));
+    let config = normalize_config(&json!({"projects": [{"prefix": "WEB", "folder": "Cards/web"}, {"prefix": "API"}]}));
+    assert_eq!(oprojects_mcp::config::card_folders(&config), ["Cards"]);
+    let index = start_board(dir.path(), config, true, Duration::from_millis(40));
+    let mut found = keys(&index);
+    found.sort();
+    assert_eq!(found, ["API-1", "WEB-1"]);
+    write_card(dir.path(), &card_in("Cards/web", "WEB-2"));
+    assert!(eventually(PATIENCE, || index.len() == 3), "{:?}", keys(&index));
+    assert_eq!(index.len(), 3);
+}
+
+#[test]
+fn two_projects_in_one_folder_are_one_folder() {
+    let dir = temp_vault();
+    let config = normalize_config(
+        &json!({"projects": [{"prefix": "WEB", "folder": "Shared"}, {"prefix": "API", "folder": "Shared"}]}),
+    );
+    assert_eq!(oprojects_mcp::config::card_folders(&config), ["Cards", "Shared"]);
+    write_card(dir.path(), &card_in("Shared", "WEB-1"));
+    write_card(dir.path(), &card_in("Shared", "API-1"));
+    let index = start_board(dir.path(), config, false, Duration::from_millis(40));
+    assert!(index.wait_until_loaded(PATIENCE));
+    assert_eq!(index.len(), 2);
 }
