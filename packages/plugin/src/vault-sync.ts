@@ -1,4 +1,4 @@
-import { parseCard, type BoardConfig, type Card } from '@oprojects/core';
+import { cardFolders, parseCard, type BoardConfig, type Card } from '@oprojects/core';
 import { TFile, type Plugin } from 'obsidian';
 import type { CardStore } from './store';
 
@@ -48,7 +48,7 @@ export class VaultSync {
     );
   }
 
-  /** Full (re)load, used at startup and when the cards folder setting changes. */
+  /** Full (re)load, used at startup and when the cards folder settings change. */
   async loadAll(): Promise<void> {
     const files = this.vault.getMarkdownFiles().filter((f) => this.inFolder(f.path));
     const cards = await Promise.all(files.map((f) => this.readCard(f)));
@@ -61,7 +61,7 @@ export class VaultSync {
   }
 
   private inFolder(path: string): boolean {
-    return path.endsWith('.md') && path.startsWith(`${this.getConfig().folder}/`);
+    return path.endsWith('.md') && cardFolders(this.getConfig()).some((folder) => path.startsWith(`${folder}/`));
   }
 
   private queue(path: string): void {

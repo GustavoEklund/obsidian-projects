@@ -1,7 +1,12 @@
 {
   "board": {
     "folder": "Cards",
-    "prefix": "OP",
+    "projects": [
+      {
+        "prefix": "OP",
+        "name": "OP"
+      }
+    ],
     "columns": [
       {
         "id": "todo",

@@ -13,7 +13,7 @@ import {
 
 export const SAMPLE_CONFIG: BoardConfig = {
   ...DEFAULT_CONFIG,
-  prefix: 'OP',
+  projects: [{ prefix: 'OP', name: 'OP' }],
   me: 'Ana',
   members: ['Ana', 'Bruno', 'Carla', 'Diego'],
   columns: [
@@ -315,4 +315,47 @@ export function sampleCards(now: Date = new Date()): Card[] {
       })),
     };
   });
+}
+
+/**
+ * The same demo board spread over three projects (each with its emoji, colour and pattern), for looking at how a board
+ * with several projects reads. Each epic and what hangs under it go to one project; the loose cards are shared out.
+ */
+export function sampleProjectBoard(now: Date = new Date()): { config: BoardConfig; cards: Card[] } {
+  const config: BoardConfig = {
+    ...SAMPLE_CONFIG,
+    projects: [
+      { prefix: 'SHOP', name: 'Storefront', emoji: '🛒', color: '#0072b2', pattern: 'dots' },
+      { prefix: 'GROW', name: 'Growth', emoji: '🌱', color: '#e69f00', pattern: 'stripes' },
+      { prefix: 'PLAT', name: 'Platform', emoji: '⚙️', color: '#009e73', pattern: 'grid' },
+    ],
+  };
+  const prefixes = config.projects.map((p) => p.prefix);
+  const cards = sampleCards(now);
+  const byKey = new Map(cards.map((c) => [c.key, c]));
+  const rootOf = (c: Card): Card => {
+    const parent = c.parent ? byKey.get(c.parent) : undefined;
+    return parent ? rootOf(parent) : c;
+  };
+  const projectOfCard = (c: Card): string => {
+    const root = rootOf(c);
+    // epics 1, 2 and 3 are the first three cards
+    const n = Number(root.key.split('-')[1]);
+    return prefixes[root === c && n > 3 ? n % prefixes.length : (n - 1) % prefixes.length]!;
+  };
+  const counters = new Map<string, number>();
+  const rekeyed = new Map<string, string>();
+  for (const c of cards) {
+    const prefix = projectOfCard(c);
+    const n = (counters.get(prefix) ?? 0) + 1;
+    counters.set(prefix, n);
+    rekeyed.set(c.key, `${prefix}-${n}`);
+  }
+  return {
+    config,
+    cards: cards.map((c) => {
+      const key = rekeyed.get(c.key)!;
+      return Object.assign(c, { key, path: `Cards/${key}.md`, parent: c.parent ? rekeyed.get(c.parent) : undefined });
+    }),
+  };
 }

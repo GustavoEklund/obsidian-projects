@@ -164,7 +164,7 @@ describe('the whole board in another language', () => {
   it('popovers list the types and priorities by their translated names', async () => {
     setLanguage('pt');
     sb = await createSandbox({ cards: [makeCard('OP-1')] });
-    click(sb.container.querySelectorAll<HTMLElement>('.op-pill')[1]!);
+    click(sb.container.querySelectorAll<HTMLElement>('.op-pill')[2]!);
     expect(texts(document, '.op-pop-label')).toEqual(
       (['type.task', 'type.story', 'type.bug', 'type.epic'] as Key[]).map((k) => pt()[k]),
     );

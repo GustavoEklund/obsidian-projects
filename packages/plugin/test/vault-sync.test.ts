@@ -353,6 +353,42 @@ describe('VaultSync with a custom folder', () => {
   });
 });
 
+describe('VaultSync with projects that have a folder of their own', () => {
+  it('follows every card folder: the default one and each project folder', async () => {
+    config = {
+      ...config,
+      folder: 'Cards',
+      projects: [
+        { prefix: 'OP', name: 'OP' },
+        { prefix: 'WEB', name: 'Website', folder: 'repos/web/board' },
+      ],
+    };
+    vault().seed({
+      'Cards/OP-1.md': note('OP-1'),
+      'repos/web/board/WEB-1.md': note('WEB-1'),
+      'repos/web/other/WEB-2.md': note('WEB-2'),
+      'repos/web/board/deep/WEB-3.md': note('WEB-3'),
+    });
+    await sync.start();
+    expect(
+      store
+        .all()
+        .map((c) => c.key)
+        .sort(),
+    ).toEqual(['OP-1', 'WEB-1', 'WEB-3']);
+    vault().write('repos/web/board/WEB-4.md', note('WEB-4'));
+    vault().write('repos/web/boards/WEB-5.md', note('WEB-5')); // shares a prefix with the folder name, is not inside it
+    vault().write('Cards/OP-6.md', note('OP-6'));
+    await vi.advanceTimersByTimeAsync(SETTLE + 1);
+    expect(
+      store
+        .all()
+        .map((c) => c.key)
+        .sort(),
+    ).toEqual(['OP-1', 'OP-6', 'WEB-1', 'WEB-3', 'WEB-4']);
+  });
+});
+
 describe('VaultSync onApplied', () => {
   let applied: Array<{ prev: Card | undefined; next: Card }>;
   let listening: VaultSync;

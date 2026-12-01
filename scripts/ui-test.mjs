@@ -421,7 +421,7 @@ check(
 await page.click('.op-link-btn');
 await settle();
 check('clear restores all cards', (await page.$$('.op-card')).length === 20);
-await page.click('.op-pill >> nth=0'); // Assignee
+await page.click('.op-pill >> nth=1'); // Assignee (the first pill is the project filter, hidden with one project)
 await page.click('.op-pop-item >> text=Carla');
 await settle();
 const carlaCards = await page.$$eval('.op-card .op-avatar', (els) => els.map((e) => e.title));
@@ -551,6 +551,77 @@ if (SHOTS) await page.locator('#pane').screenshot({ path: `${S}/drawer-400.png` 
 const drawerBox = await page.locator('.op-drawer').boundingBox();
 check('phone width: no resize handle (panel is full width)', !(await page.locator('.op-drawer-resizer').isVisible()));
 check('phone width: drawer covers the pane', drawerBox && drawerBox.width >= 395, JSON.stringify(drawerBox));
+
+// 11. A board with several projects (the same harness, spread over three projects)
+await page.goto(`${base}/dev/harness.html?projects=1`);
+await page.waitForSelector('.op-card');
+await settle();
+const projectLines = await page.$$eval('.op-card .op-card-project', (els) => els.map((e) => e.textContent.trim()));
+check(
+  'every card says which project it is in, in words',
+  projectLines.length === 20 && ['🛒Storefront', '🌱Growth', '⚙️Platform'].every((n) => projectLines.includes(n)),
+  JSON.stringify([...new Set(projectLines)]),
+);
+check('the project filter is there', await page.locator('.op-pill >> nth=0').isVisible());
+const look = await page.$$eval('.op-card', (els) =>
+  els.map((e) => [e.dataset.key.split('-')[0], e.dataset.pattern, e.style.getPropertyValue('--op-project')].join(':')),
+);
+check(
+  'each project has its own colour and its own pattern',
+  new Set(look).size === 3 && look.every((l) => l.split(':')[1] && l.split(':')[2]),
+  JSON.stringify([...new Set(look)]),
+);
+const patterned = await page.$eval('.op-card', (e) => {
+  const pseudo = getComputedStyle(e, '::before');
+  return { image: pseudo.maskImage || pseudo.webkitMaskImage, opacity: Number(pseudo.opacity), z: pseudo.zIndex };
+});
+check(
+  'the pattern is drawn behind the content, faint',
+  patterned.image.includes('svg') && patterned.opacity > 0 && patterned.opacity <= 0.3 && patterned.z === '0',
+  JSON.stringify(patterned),
+);
+const titleOnTop = await page.$eval('.op-card .op-card-title', (e) => getComputedStyle(e).zIndex);
+check('the card content sits above the pattern', titleOnTop === '1', titleOnTop);
+if (SHOTS) await page.screenshot({ path: `${S}/board-projects-light.png` });
+await page.selectOption('#hx-theme', 'dark');
+await settle();
+if (SHOTS) await page.screenshot({ path: `${S}/board-projects-dark.png` });
+await page.selectOption('#hx-theme', 'light');
+
+await page.click('.op-pill >> nth=0');
+await page.click('.op-pop-item >> text=Growth');
+await settle();
+const growth = await page.$$eval('.op-card', (els) => els.map((e) => e.dataset.key));
+check('the project filter shows only that project', growth.length > 0 && growth.every((k) => k.startsWith('GROW-')));
+check(
+  '…and no longer repeats the project name on each card',
+  (await page.$$('.op-card .op-card-project')).length === 0,
+);
+await page.click('.op-pop-item >> text=Platform');
+await settle();
+check(
+  'two projects: the name is back on each card',
+  (await page.$$('.op-card .op-card-project')).length === (await page.$$('.op-card')).length,
+);
+await page.keyboard.press('Escape');
+await page.click('.op-link-btn');
+await settle();
+
+await page.click('.op-col >> nth=0 >> .op-add');
+check('the composer asks which project', await page.locator('.op-composer-project').isVisible());
+await page.selectOption('.op-composer-project', 'PLAT');
+await page.fill('.op-composer-input', 'A card for the platform');
+await page.keyboard.press('Enter');
+await settle();
+const projectTitles = await page.$$eval('.op-card .op-card-title', (els) => els.map((e) => e.textContent));
+check('the card is created in the chosen project', projectTitles.includes('A card for the platform'));
+check(
+  '…as a card of that project',
+  await ev(() =>
+    window.__op.store.all().some((c) => c.title === 'A card for the platform' && c.key.startsWith('PLAT-')),
+  ),
+);
+await page.keyboard.press('Escape');
 
 console.log(`\n${pass} passed, ${fail} failed`);
 console.log(errors.length ? 'CONSOLE ERRORS:\n' + errors.join('\n') : 'no console errors');

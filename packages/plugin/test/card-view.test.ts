@@ -21,7 +21,12 @@ import { makeCard } from './helpers/cards';
 
 const NOW = new Date(2026, 9, 15, 12, 0, 0);
 const config: BoardConfig = { ...DEFAULT_CONFIG };
-const ctxFor = (...cards: Card[]): CardCtx => ({ config, byKey: new Map(cards.map((c) => [c.key, c])), now: NOW });
+const ctxFor = (...cards: Card[]): CardCtx => ({
+  config,
+  byKey: new Map(cards.map((c) => [c.key, c])),
+  now: NOW,
+  showProject: false,
+});
 const render = (card: Card, ctx = ctxFor(card)) => {
   const el = createCardEl(card.key);
   fillCardEl(el, card, ctx);
@@ -134,8 +139,8 @@ describe('cardSignature', () => {
 
   it('changes when the due date crosses into "overdue" without any edit to the card', () => {
     const card = makeCard('OP-2', { due: '2026-10-15' });
-    const today = sig(card, { config, byKey: new Map(), now: new Date(2026, 9, 15, 9) });
-    const tomorrow = sig(card, { config, byKey: new Map(), now: new Date(2026, 9, 16, 9) });
+    const today = sig(card, { config, byKey: new Map(), now: new Date(2026, 9, 15, 9), showProject: false });
+    const tomorrow = sig(card, { config, byKey: new Map(), now: new Date(2026, 9, 16, 9), showProject: false });
     expect(today).not.toBe(tomorrow);
   });
 

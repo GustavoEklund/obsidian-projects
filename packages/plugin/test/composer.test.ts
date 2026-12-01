@@ -10,6 +10,9 @@ function make(overrides: Partial<ComposerHooks> = {}) {
   const hooks = {
     type: 'task' as CardType,
     onType: vi.fn(),
+    projects: [],
+    project: '',
+    onProject: vi.fn(),
     submit: vi.fn(async () => undefined),
     cancel: vi.fn(),
     ...overrides,
@@ -68,7 +71,7 @@ describe('submitting', () => {
     const event = key(input, 'Enter');
     expect(event.defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledTimes(1));
-    expect(hooks.submit).toHaveBeenCalledWith('Write docs', 'first paragraph\n\nsecond', 'story');
+    expect(hooks.submit).toHaveBeenCalledWith('Write docs', 'first paragraph\n\nsecond', 'story', '');
   });
 
   it('trims the title and the description', async () => {
@@ -76,7 +79,7 @@ describe('submitting', () => {
     typeInto(input, '   Padded title  \n\n  body  \n\n');
     key(input, 'Enter');
     await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalled());
-    expect(hooks.submit).toHaveBeenCalledWith('Padded title', 'body', 'task');
+    expect(hooks.submit).toHaveBeenCalledWith('Padded title', 'body', 'task', '');
   });
 
   it('a single line is a title with an empty description', async () => {
@@ -84,7 +87,7 @@ describe('submitting', () => {
     typeInto(input, 'Just a title');
     key(input, 'Enter');
     await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalled());
-    expect(hooks.submit).toHaveBeenCalledWith('Just a title', '', 'task');
+    expect(hooks.submit).toHaveBeenCalledWith('Just a title', '', 'task', '');
   });
 
   it('Shift+Enter adds a line instead of submitting', () => {
@@ -116,7 +119,7 @@ describe('submitting', () => {
     const { hooks, input, composer } = make();
     typeInto(input, 'Via the button');
     click(composer.el.querySelector('.op-btn-primary')!);
-    await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledWith('Via the button', '', 'task'));
+    await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledWith('Via the button', '', 'task', ''));
   });
 
   it('clears the box and keeps the cursor there once the card exists, ready for the next one', async () => {
@@ -193,7 +196,7 @@ describe('type selection', () => {
     typeInto(input, 'A');
     change(select, 'bug');
     key(input, 'Enter');
-    await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledWith('A', '', 'bug'));
+    await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledWith('A', '', 'bug', ''));
   });
 });
 
@@ -219,5 +222,38 @@ describe('cancelling', () => {
     for (const k of ['a', 'Tab', 'ArrowDown']) key(input, k);
     expect(hooks.cancel).not.toHaveBeenCalled();
     expect(hooks.submit).not.toHaveBeenCalled();
+  });
+});
+
+describe('choosing the project', () => {
+  const projects = [
+    { prefix: 'WEB', name: 'Website', emoji: '🌐' },
+    { prefix: 'API', name: 'Public API' },
+  ];
+
+  it('has no project select while the board has a single project', () => {
+    const { composer } = make({ projects: [] });
+    expect(composer.el.querySelector('.op-composer-project')).toBeNull();
+  });
+
+  it('offers every project, with its emoji, and starts on the one it was given', () => {
+    const { composer } = make({ projects, project: 'API' });
+    const select = composer.el.querySelector<HTMLSelectElement>('.op-composer-project')!;
+    expect(select.getAttribute('aria-label')).toBe('Project');
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['WEB', '🌐 Website'],
+      ['API', 'Public API'],
+    ]);
+    expect(select.value).toBe('API');
+  });
+
+  it('tells the caller when the project changes, and submits the one selected at that moment', async () => {
+    const { hooks, composer, input } = make({ projects, project: 'WEB' });
+    const select = composer.el.querySelector<HTMLSelectElement>('.op-composer-project')!;
+    change(select, 'API');
+    expect(hooks.onProject).toHaveBeenCalledWith('API');
+    typeInto(input, 'Rate limits');
+    key(input, 'Enter');
+    await vi.waitFor(() => expect(hooks.submit).toHaveBeenCalledWith('Rate limits', '', 'task', 'API'));
   });
 });

@@ -1,12 +1,17 @@
-import { CARD_TYPES, type CardType } from '@oprojects/core';
+import { CARD_TYPES, type CardType, type Project } from '@oprojects/core';
 import { t } from '../i18n';
 import { autosize, h } from './dom';
 
 export interface ComposerHooks {
   type: CardType;
   onType(type: CardType): void;
-  /** Resolves when the card exists; the composer then clears itself for the next one. */
-  submit(title: string, body: string, type: CardType): Promise<void>;
+  /** The board's projects when there are several (the card has to go to one of them); empty = nothing to choose. */
+  projects: readonly Project[];
+  /** Key of the project chosen at first. */
+  project: string;
+  onProject(project: string): void;
+  /** Resolves when the card exists; the composer then clears itself for the next one. `project` is '' when there is no choice. */
+  submit(title: string, body: string, type: CardType, project: string): Promise<void>;
   cancel(): void;
 }
 
@@ -35,6 +40,20 @@ export function createComposer(hooks: ComposerHooks): Composer {
   type.value = hooks.type;
   type.addEventListener('change', () => hooks.onType(type.value as CardType));
 
+  const project = hooks.projects.length
+    ? h(
+        'select',
+        { class: 'op-input op-composer-project', attrs: { 'aria-label': t('field.project') } },
+        ...hooks.projects.map((p) =>
+          h('option', { text: p.emoji ? `${p.emoji} ${p.name}` : p.name, props: { value: p.prefix } }),
+        ),
+      )
+    : null;
+  if (project) {
+    project.value = hooks.project;
+    project.addEventListener('change', () => hooks.onProject(project.value));
+  }
+
   const submit = async () => {
     if (busy) return;
     const [first = '', ...rest] = input.value.split('\n');
@@ -42,7 +61,7 @@ export function createComposer(hooks: ComposerHooks): Composer {
     if (!title) return;
     busy = true;
     try {
-      await hooks.submit(title, rest.join('\n').trim(), type.value as CardType);
+      await hooks.submit(title, rest.join('\n').trim(), type.value as CardType, project?.value ?? '');
       input.value = '';
       autosize(input);
     } catch {
@@ -74,6 +93,7 @@ export function createComposer(hooks: ComposerHooks): Composer {
     h(
       'div',
       { class: 'op-composer-row' },
+      project,
       type,
       h('span', { class: 'op-spacer' }),
       h('button', {

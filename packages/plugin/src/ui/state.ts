@@ -15,6 +15,8 @@ export interface UiState {
   type: CardType[];
   priority: Priority[];
   labels: string[];
+  /** Keys of the projects to show; empty = every project. */
+  project: string[];
   /** Epic key, or `NO_EPIC`. */
   parent: string | null;
   mine: boolean;
@@ -32,6 +34,7 @@ export const defaultState = (): UiState => ({
   type: [],
   priority: [],
   labels: [],
+  project: [],
   parent: null,
   mine: false,
   showEpics: false,
@@ -51,6 +54,7 @@ export function sanitizeState(raw: unknown): UiState {
     type: strings(r.type).filter((x): x is CardType => (CARD_TYPES as readonly string[]).includes(x)),
     priority: strings(r.priority).filter((x): x is Priority => (PRIORITIES as readonly string[]).includes(x)),
     labels: strings(r.labels),
+    project: strings(r.project),
     parent: typeof r.parent === 'string' ? r.parent : null,
     mine: r.mine === true,
     showEpics: r.showEpics === true,
@@ -73,6 +77,7 @@ export function activeFilterCount(s: UiState): number {
     (s.type.length ? 1 : 0) +
     (s.priority.length ? 1 : 0) +
     (s.labels.length ? 1 : 0) +
+    (s.project.length ? 1 : 0) +
     (s.parent ? 1 : 0) +
     (s.mine ? 1 : 0)
   );
@@ -93,6 +98,7 @@ export function toFilter(s: UiState, config: BoardConfig): CardFilter {
   if (s.type.length) f.type = s.type;
   if (s.priority.length) f.priority = s.priority;
   if (s.labels.length) f.labels = s.labels;
+  if (s.project.length) f.project = s.project;
   if (s.parent && s.parent !== NO_EPIC) f.parent = s.parent;
   return f;
 }

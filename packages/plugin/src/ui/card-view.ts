@@ -1,4 +1,4 @@
-import { dueState, isDoneStatus, type BoardConfig, type Card } from '@oprojects/core';
+import { dueState, isDoneStatus, projectOf, type BoardConfig, type Card, type Project } from '@oprojects/core';
 import { getLocale, t } from '../i18n';
 import { distinctHues, h, hueOf, initials } from './dom';
 import { icon, priorityIcon, typeIcon } from './icons';
@@ -8,6 +8,8 @@ export interface CardCtx {
   /** Every card by key (used to show the parent epic's title). */
   byKey: ReadonlyMap<string, Card>;
   now: Date;
+  /** Say in words which project each card is in: the board shows more than one project. */
+  showProject: boolean;
 }
 
 const MAX_LABELS = 3;
@@ -43,7 +45,10 @@ export function formatDue(date: string, now: Date): string {
  */
 export function cardSignature(card: Card, ctx: CardCtx): string {
   const parent = card.parent ? (ctx.byKey.get(card.parent)?.title ?? card.parent) : '';
+  const project = projectOf(ctx.config, card.key);
   return [
+    project ? [project.name, project.emoji, project.color, project.pattern].join('\u0002') : '',
+    ctx.showProject ? 1 : 0,
     card.title,
     card.type,
     card.priority,
@@ -58,6 +63,51 @@ export function cardSignature(card: Card, ctx: CardCtx): string {
     card.parent ? `${parent}:${epicHue(card.parent)}` : '',
     isDoneStatus(ctx.config, card.status) ? 1 : 0,
   ].join('\u0000');
+}
+
+/** Just the project's colour, as `--op-project` (the tint is drawn by the CSS). */
+export function applyProjectColor(el: HTMLElement, project: Project | undefined): void {
+  const color = project?.color;
+  el.classList.toggle('op-tinted', !!color);
+  if (color) el.style.setProperty('--op-project', color);
+  else el.style.removeProperty('--op-project');
+}
+
+/**
+ * How a project looks on its cards: a tint (its colour) and a faint pattern behind the content. The pattern is the
+ * signal for people who cannot tell the colours apart, so it is set apart from the colour. Both are drawn by the CSS
+ * from what this sets (`--op-project`, `data-pattern`).
+ */
+export function applyProjectLook(el: HTMLElement, project: Project | undefined): void {
+  const { pattern } = project ?? {};
+  applyProjectColor(el, project);
+  el.classList.toggle('op-patterned', !!pattern);
+  if (pattern) el.dataset.pattern = pattern;
+  else delete el.dataset.pattern;
+}
+
+/** A project in words: its emoji and name. */
+export function projectLabel(project: Project, cls = 'op-project'): HTMLElement {
+  return h(
+    'span',
+    { class: cls, attrs: { title: `${project.name} (${project.prefix})` } },
+    project.emoji
+      ? h('span', { class: 'op-project-emoji', text: project.emoji, attrs: { 'aria-hidden': 'true' } })
+      : null,
+    h('span', { class: 'op-project-name', text: project.name }),
+  );
+}
+
+/** A small square for a project in a list: its emoji (or its first letter) on its colour and pattern. */
+export function projectMark(project: Project, size = 18): HTMLElement {
+  const mark = h('span', {
+    class: 'op-project-mark',
+    text: project.emoji ?? project.name.charAt(0).toUpperCase(),
+    attrs: { 'aria-hidden': 'true' },
+    style: { '--op-size': `${size}px` },
+  });
+  applyProjectLook(mark, project);
+  return mark;
 }
 
 export function createCardEl(key: string): HTMLDivElement {
@@ -91,10 +141,15 @@ export function avatar(name: string, size = 22): HTMLElement {
 
 export function fillCardEl(el: HTMLElement, card: Card, ctx: CardCtx): void {
   const done = isDoneStatus(ctx.config, card.status);
+  const project = projectOf(ctx.config, card.key);
+  const named = ctx.showProject ? project : undefined;
   el.classList.toggle('op-done', done);
-  el.setAttribute('aria-label', `${card.key}: ${card.title}`);
+  el.setAttribute('aria-label', `${named ? `${named.name} · ` : ''}${card.key}: ${card.title}`);
+  applyProjectLook(el, project);
 
-  const children: Node[] = [h('div', { class: 'op-card-title', text: card.title })];
+  const children: Node[] = [];
+  if (named) children.push(projectLabel(named, 'op-card-project'));
+  children.push(h('div', { class: 'op-card-title', text: card.title }));
 
   const epic = card.parent ? ctx.byKey.get(card.parent) : undefined;
   const metaRow: Node[] = [];

@@ -8,6 +8,30 @@ are cut, is described in [RELEASING.md](RELEASING.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Projects.** A board can hold several projects, told apart by their key (`WEB-12` is a card of `WEB`), so no note
+  changes. By default the board shows every project mixed together, and each card names its project (emoji and name)
+  while more than one is on the board. A **Project** filter in the toolbar narrows it; the quick create asks which project
+  a new card is for. *Settings → Projects* gives each project a name, a key, an emoji, a colour and a pattern.
+- **Colour and pattern.** A project's colour tints its cards; its pattern (dots, stripes, grid, waves, triangles,
+  diamonds, zigzag, crosses, circles, hexagons) is drawn faintly behind them, for people who cannot tell the colours
+  apart. A new project gets a colour and a pattern the others do not use.
+- **An emoji picker** for projects, like Confluence's: search in English or Portuguese, recently used, categories.
+- **A folder per project.** *Default cards folder* is where projects without one keep their cards; a project can have its
+  own (say, the docs folder of a git repository linked into the vault), and then takes the repository's name if it was
+  never named.
+- `--project` on `oprojects add`, `list` and `board`; `project` on the MCP tools `create_card` and `list_cards`;
+  `board_summary` lists the projects.
+
+### Changed
+
+- **BREAKING: the settings file and `oprojects config --json`.** `board.prefix` became `board.projects` (`version` 2), and
+  `oprojects config --json` shows `projects` instead of `prefix`. A board saved with a `prefix` still opens, as one project
+  named after its key, and no note changes; a program that reads `data.json` or that output has to read `projects`.
+- With several projects a bare card number (`12`) is ambiguous: write the key (`WEB-12`). `create_card` and `oprojects
+  add` need the project. With one project nothing changes.
+
 ## [0.4.0] - 2026-10-31
 
 ### Added

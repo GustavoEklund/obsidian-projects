@@ -1,4 +1,11 @@
-import { CardService, DEFAULT_CONFIG, normalizeConfig, type BoardConfig, type Card } from '@oprojects/core';
+import {
+  CardService,
+  DEFAULT_CONFIG,
+  cardFolders,
+  normalizeConfig,
+  type BoardConfig,
+  type Card,
+} from '@oprojects/core';
 import { FuzzySuggestModal, Plugin, getIconIds, getLanguage, type App } from 'obsidian';
 import { CommentNotifier } from './comment-notifier';
 import { CardsHost } from './host-impl';
@@ -12,7 +19,8 @@ import { VaultSync } from './vault-sync';
 
 /** Persisted in `data.json`; the `oprojects` CLI reads `board` from the same file. */
 interface PluginData {
-  version: 1;
+  /** 2: the board has `projects` (1 had a single `prefix`; it still loads, see `normalizeConfig`). */
+  version: 2;
   board: BoardConfig;
   /** Plugin-only settings; the CLI ignores them. A missing key means the default (on). */
   notify?: { comments?: boolean };
@@ -126,7 +134,7 @@ export default class CardsPlugin extends Plugin {
     this.config = normalizeConfig(next);
     await this.persist();
     this.rebuildService(new ObsidianStorage(this.app));
-    if (previous.folder !== this.config.folder) await this.sync.loadAll();
+    if (cardFolders(previous).join('\n') !== cardFolders(this.config).join('\n')) await this.sync.loadAll();
     else this.store.touch();
   }
 
@@ -138,7 +146,7 @@ export default class CardsPlugin extends Plugin {
 
   private persist(): Promise<void> {
     return this.saveData({
-      version: 1,
+      version: 2,
       board: this.config,
       notify: { comments: this.notifyComments },
     } satisfies PluginData);

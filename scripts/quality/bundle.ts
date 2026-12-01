@@ -15,7 +15,7 @@ import { at, finish, isMain } from './lib';
 /** Maximum size in bytes of each shipped file. */
 export const BUDGETS: Readonly<Record<string, number>> = {
   'packages/plugin/dist/main.js': 240_000,
-  'packages/plugin/dist/styles.css': 40_000,
+  'packages/plugin/dist/styles.css': 48_000, // raised on purpose: project colours and patterns, the project settings and the emoji picker
   'packages/cli/dist/oprojects.cjs': 420_000,
 };
 

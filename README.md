@@ -119,6 +119,55 @@ Editing the description never touches the comments section, and commenting only 
 Fields you add by hand and YAML comments are preserved on every edit.
 The file is always `Cards/KEY-n.md`; moving or renaming the note does not break the card (the `key` is what counts).
 
+## Projects
+
+![Three projects on one board](docs/screenshots/projects-dark.png)
+
+A board can hold several projects. A card belongs to the project its key starts with: `WEB-12` is a card of `WEB`,
+whatever folder its note is in. The note never says which project it is in, so adding projects to an existing board moves
+and rewrites no card.
+
+- Each project has a **key** (2–10 letters or digits: the prefix of its cards), a **name**, an **emoji**, a **colour**, a
+  **pattern** and, if it needs one, a **folder** of its own. They are set in *Settings → Projects*.
+- The board shows **every project mixed together** by default. While more than one project is on the board, each card names
+  its project (emoji and name) above the title. The **Project** filter in the toolbar narrows the board to one or more
+  projects, and then the name is left off the cards, because it would repeat the same thing on all of them.
+- The **colour** tints a project's cards (with a bar on their left edge). The **pattern** is a faint geometric drawing
+  behind each card: dots, stripes, grid, waves, triangles, diamonds, zigzag, crosses, circles or hexagons. It is there for
+  people who cannot tell the colours apart; with the written name and the emoji, a project is never recognised by colour
+  alone. It sits behind the text and fades towards it, so reading does not get harder. A new project gets a colour and a
+  pattern that the others do not use. Both can be turned off.
+- The **emoji** comes from a picker like Confluence's: search (English or Portuguese), recently used, categories.
+- **Where the cards live.** *Default cards folder* is where the projects without a folder of their own keep their cards.
+  A project can have its own: any folder of the vault, such as the docs folder of a git repository that you linked into
+  it (a symbolic link works). A project that was never named takes the name of the git repository that holds its folder
+  (the nearest folder above it with a `.git`), not the name of the subfolder where the cards are. Obsidian only sees the
+  inside of the vault, so a repository elsewhere has to be linked into it. Changing a folder does not move the notes.
+- A new card goes to a project: the quick create has a project selector, which starts on the project the board is narrowed
+  to, else on the one you used last.
+- For agents and scripts, a card key says its project, so a bare number (`12`) is ambiguous once there are several
+  projects and must be written `WEB-12`. `create_card` and `oprojects add` need the project (`--project WEB`, by key or
+  name); `list_cards` and `oprojects list` can filter by project.
+- A card cannot be moved to another project: its key would have to change, and with it every `[[link]]` and `parent` that
+  names it.
+
+A board saved before projects existed (one `prefix` in `data.json`) opens as a board with one project named after its key,
+and the plugin writes the new shape the first time you change a setting. The new shape:
+
+```json
+{
+  "version": 2,
+  "board": {
+    "folder": "Cards",
+    "projects": [
+      { "prefix": "WEB", "name": "Website", "emoji": "🌐", "color": "#0072b2", "pattern": "dots" },
+      { "prefix": "API", "name": "Public API", "folder": "repos/api/docs/board" }
+    ],
+    "columns": [ … ]
+  }
+}
+```
+
 ## Plugin
 
 - **Board** with drag and drop between and within columns, WIP limits (turn red when exceeded), overdue/upcoming due dates,
@@ -135,9 +184,10 @@ The file is always `Cards/KEY-n.md`; moving or renaming the note does not break 
   with the card, the author and the start of the text; clicking it opens the card's note. With Obsidian in focus it is a
   short notice inside the app instead. Comments signed with *My name* (below) never notify, only comments added while
   Obsidian is running do, and *Settings → Projects → Notify me of new comments* turns it off.
-- **Filters**: search (accent-insensitive, over title/key/label/description), assignee, type, priority, label, epic, "only mine".
-  They are saved with the workspace layout.
+- **Filters**: search (accent-insensitive, over title/key/label/description), project, assignee, type, priority, label,
+  epic, "only mine". They are saved with the workspace layout.
 - **Quick create** at the bottom of each column: `Enter` creates and stays open; first line = title, the rest = description.
+  With several projects it asks which one.
 - **Keyboard**: `Enter` opens · `Alt+←/→` changes column · `Alt+↑/↓` reorders · `/` searches · `c` creates · `Esc` closes.
   Right click: move, priority, assign to me, copy key/link, delete.
 - **Commands**: *Open card board*, *Create card*, *Go to card…*.
@@ -145,8 +195,9 @@ The file is always `Cards/KEY-n.md`; moving or renaming the note does not break 
 - Theme: uses Obsidian's variables, so it follows any light/dark theme. The interface is available in English and
   Brazilian Portuguese (it follows Obsidian's language).
 
-Settings: folder, project key, your name, members, hiding old done cards (14 days by default),
-and columns (name, "done", WIP, order). Each column's `id` is stable: renaming one does not touch any card.
+Settings: the default cards folder, [projects](#projects) (emoji, name, key, folder, colour, pattern, order), your name,
+members, hiding old done cards (14 days by default), and columns (name, "done", WIP, order). Each column's `id` is stable:
+renaming one does not touch any card. A project's key cannot change while it has cards, because it is part of their names.
 
 ## CLI
 
@@ -154,10 +205,10 @@ and columns (name, "done", WIP, order). Each column's `id` is stable: renaming o
 and needs nothing installed.
 
 ```
-oprojects add <title…> [-t type] [-p priority] [-s column] [-a assignee] [-l a,b] [--due date] [--estimate n] [--parent KEY] [--body text|-]
-oprojects list|ls [-s column] [-t type] [-p priority] [-a name|none|me] [-l label] [--parent KEY] [-q text] [--mine] [--all]
+oprojects add <title…> [--project KEY] [-t type] [-p priority] [-s column] [-a assignee] [-l a,b] [--due date] [--estimate n] [--parent KEY] [--body text|-]
+oprojects list|ls [-s column] [-t type] [-p priority] [-a name|none|me] [-l label] [--parent KEY] [--project KEY] [-q text] [--mine] [--all]
 oprojects board [--epics]            # kanban in the terminal, columns side by side
-oprojects show <key>                 # the key can be OP-12 or just 12; lists the comments with their ids
+oprojects show <key>                 # the key can be OP-12 or just 12 (only while there is one project); lists the comments with their ids
 oprojects comment|c <key> <text…|->  [--author name]        # comment ("-" reads from stdin)
 oprojects comment <key> --edit <id> <text…|->   |   --rm <id>
 oprojects move|mv <key> <column> [--before KEY | --after KEY]
@@ -212,10 +263,10 @@ Without `--vault` it uses `$OPROJECTS_VAULT`, or the nearest folder above the cu
 
 | Tool | What it does |
 | --- | --- |
-| `board_summary` | Cards per column, WIP limits, overdue and unassigned counts. A good first call. |
-| `list_cards` | Cards in board order. Filters: `status`, `type`, `priority`, `assignee` (`me`, `none` or names), `labels`, `parent`, `text`, `include_archived`; `limit` (default 50, at most 200). |
+| `board_summary` | The projects, then cards per column, WIP limits, overdue and unassigned counts. A good first call. |
+| `list_cards` | Cards in board order. Filters: `project` (key or name), `status`, `type`, `priority`, `assignee` (`me`, `none` or names), `labels`, `parent`, `text`, `include_archived`; `limit` (default 50, at most 200). |
 | `get_card` | One card with its description and comments (with their ids). |
-| `create_card` | A new card at the bottom of a column. `title` is required; `due` accepts `YYYY-MM-DD`, `today`, `tomorrow`, `+3d`, `+2w`. |
+| `create_card` | A new card at the bottom of a column. `title` is required, and so is `project` (key or name) when the board has more than one; `due` accepts `YYYY-MM-DD`, `today`, `tomorrow`, `+3d`, `+2w`. |
 | `update_card` | Changes fields; an omitted field is kept, `null` clears `assignee`, `due`, `estimate` or `parent`. |
 | `move_card` | Moves a card to a column (id or name), optionally before or after another card. |
 | `delete_card` | Moves the note to the vault's `.trash` (recoverable). |
@@ -418,7 +469,10 @@ top of `main.js` and `oprojects.cjs`.
 
 ## Known limitations
 
-- One board per vault (one project key). Keys are unique; if two notes share the same `key` (a sync conflict), the last one read wins.
+- One board per vault, with one or more [projects](#projects). Keys are unique; if two notes share the same `key` (a sync
+  conflict), the last one read wins. A card cannot change project, and a project's folder has to be inside the vault.
+- The MCP server and the CLI read the board settings when they start: after adding a project or changing a folder in
+  Obsidian, restart the server (the agent's session) to see it.
 - No subtasks as cards, attachments or activity history (use the note body). Comments have no nested replies,
   mentions or reactions, and there is no control over who can edit/delete them (anyone who opens the vault can).
 - `oprojects init` writes the plugin's `data.json`: run it **before** opening the plugin, or reload the plugin afterwards.

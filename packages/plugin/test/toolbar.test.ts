@@ -9,7 +9,7 @@ import { createSandbox, makeCard, type Sandbox } from './helpers/sandbox';
 let sb: Sandbox;
 afterEach(() => sb.dispose());
 
-const PILLS = ['assignee', 'type', 'priority', 'labels', 'parent'] as const;
+const PILLS = ['project', 'assignee', 'type', 'priority', 'labels', 'parent'] as const;
 const pill = (name: (typeof PILLS)[number]) =>
   sb.container.querySelectorAll<HTMLButtonElement>('.op-pill')[PILLS.indexOf(name)]!;
 const badge = (name: (typeof PILLS)[number]) => pill(name).querySelector<HTMLElement>('.op-pill-count')!;
@@ -31,12 +31,20 @@ describe('toolbar at rest', () => {
     sb = await createSandbox();
   });
 
-  it('is an accessible toolbar with a search box, five filters, three toggles and a create button', () => {
+  it('is an accessible toolbar with a search box, five filters (six with several projects), three toggles and a create button', () => {
     const toolbar = sb.container.querySelector('.op-toolbar')!;
     expect(toolbar.getAttribute('role')).toBe('toolbar');
     expect(search().placeholder).toBe('Search cards…');
     expect(search().getAttribute('aria-label')).toBe('Search cards…');
-    expect(texts(toolbar, '.op-pill > span:first-child')).toEqual(['Assignee', 'Type', 'Priority', 'Label', 'Epic']);
+    expect(texts(toolbar, '.op-pill > span:first-child')).toEqual([
+      'Project',
+      'Assignee',
+      'Type',
+      'Priority',
+      'Label',
+      'Epic',
+    ]);
+    expect(pill('project').hidden).toBe(true); // one project: nothing to choose between
     expect(texts(toolbar, '.op-toggle')).toEqual(['Only mine', 'Epics', 'Old done']);
     expect(text(toolbar.querySelector('.op-btn-primary'))).toBe('Create');
     expect([...toolbar.querySelectorAll('.op-pill')].every((p) => p.getAttribute('aria-haspopup') === 'listbox')).toBe(

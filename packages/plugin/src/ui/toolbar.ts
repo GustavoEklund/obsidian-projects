@@ -1,6 +1,6 @@
-import { CARD_TYPES, PRIORITIES, UNASSIGNED } from '@oprojects/core';
+import { CARD_TYPES, PRIORITIES, UNASSIGNED, isMultiProject } from '@oprojects/core';
 import { t } from '../i18n';
-import { avatar, priorityMark, typeBadge } from './card-view';
+import { avatar, priorityMark, projectMark, typeBadge } from './card-view';
 import { h } from './dom';
 import { icon } from './icons';
 import type { BoardHost } from './host';
@@ -17,7 +17,7 @@ export class Toolbar {
   readonly el: HTMLElement;
   readonly search: HTMLInputElement;
   private readonly searchClear: HTMLButtonElement;
-  private readonly pills: Record<'assignee' | 'type' | 'priority' | 'labels' | 'parent', Pill>;
+  private readonly pills: Record<'project' | 'assignee' | 'type' | 'priority' | 'labels' | 'parent', Pill>;
   private readonly mine: HTMLButtonElement;
   private readonly epics: HTMLButtonElement;
   private readonly archived: HTMLButtonElement;
@@ -60,6 +60,7 @@ export class Toolbar {
     };
 
     this.pills = {
+      project: pill(t('filter.project'), (a) => this.openProject(a)),
       assignee: pill(t('filter.assignee'), (a) => this.openAssignee(a)),
       type: pill(t('filter.type'), (a) => this.openType(a)),
       priority: pill(t('filter.priority'), (a) => this.openPriority(a)),
@@ -95,6 +96,7 @@ export class Toolbar {
       h(
         'div',
         { class: 'op-filters' },
+        this.pills.project.el,
         this.pills.assignee.el,
         this.pills.type.el,
         this.pills.priority.el,
@@ -117,7 +119,10 @@ export class Toolbar {
       this.search.value = s.text;
     this.searchClear.hidden = !s.text;
 
+    // Only a board with several projects has anything to choose between.
+    this.pills.project.el.hidden = !isMultiProject(cfg);
     const counts = {
+      project: s.project.length,
       assignee: s.assignee.length,
       type: s.type.length,
       priority: s.priority.length,
@@ -170,7 +175,17 @@ export class Toolbar {
 
   private clearAll(): void {
     this.search.value = '';
-    this.set({ text: '', assignee: [], type: [], priority: [], labels: [], parent: null, mine: false });
+    this.set({ text: '', project: [], assignee: [], type: [], priority: [], labels: [], parent: null, mine: false });
+  }
+
+  private openProject(anchor: HTMLButtonElement): void {
+    openPopover({
+      anchor,
+      options: this.host.config.projects.map((p) => ({ value: p.prefix, label: p.name, lead: projectMark(p) })),
+      selected: this.get().project,
+      multi: true,
+      onChange: (project) => this.set({ project }),
+    });
   }
 
   private openAssignee(anchor: HTMLButtonElement): void {

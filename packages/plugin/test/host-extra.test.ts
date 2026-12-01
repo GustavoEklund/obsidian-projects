@@ -44,13 +44,19 @@ describe('CardsHost basics', () => {
 
   it('reads the service lazily, so a replaced service takes effect', async () => {
     const { store, plat } = await setup();
-    const a = new CardService(new AtomicStorage(), normalizeConfig({ ...DEFAULT_CONFIG, prefix: 'AA' }));
-    const b = new CardService(new AtomicStorage(), normalizeConfig({ ...DEFAULT_CONFIG, prefix: 'BB' }));
+    const a = new CardService(
+      new AtomicStorage(),
+      normalizeConfig({ ...DEFAULT_CONFIG, projects: [{ prefix: 'AA', name: 'AA' }] }),
+    );
+    const b = new CardService(
+      new AtomicStorage(),
+      normalizeConfig({ ...DEFAULT_CONFIG, projects: [{ prefix: 'BB', name: 'BB' }] }),
+    );
     let current = a;
     const host = new CardsHost(store, () => current, plat);
-    expect(host.config.prefix).toBe('AA');
+    expect(host.config.projects[0]!.prefix).toBe('AA');
     current = b;
-    expect(host.config.prefix).toBe('BB');
+    expect(host.config.projects[0]!.prefix).toBe('BB');
   });
 
   it('subscribe forwards store changes and the returned function unsubscribes', async () => {

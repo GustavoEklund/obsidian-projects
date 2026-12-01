@@ -18,6 +18,7 @@ const stateArb: fc.Arbitrary<UiState> = fc.record({
   type: fc.subarray([...CARD_TYPES]),
   priority: fc.subarray([...PRIORITIES]),
   labels: fc.array(text, { maxLength: 4 }),
+  project: fc.array(text, { maxLength: 3 }),
   parent: fc.option(fc.constantFrom('OP-1', 'OP-2', NO_EPIC), { nil: null }),
   mine: fc.boolean(),
   showEpics: fc.boolean(),
@@ -35,6 +36,7 @@ const rawArb = fc.oneof(
       type: fc.anything(),
       priority: fc.anything(),
       labels: fc.anything(),
+      project: fc.anything(),
       parent: fc.anything(),
       mine: fc.anything(),
       showEpics: fc.anything(),
@@ -51,6 +53,7 @@ function isValid(s: UiState): boolean {
     typeof s.text === 'string' &&
     strings(s.assignee) &&
     strings(s.labels) &&
+    strings(s.project) &&
     s.type.every((x) => (CARD_TYPES as readonly string[]).includes(x)) &&
     s.priority.every((x) => (PRIORITIES as readonly string[]).includes(x)) &&
     (s.parent === null || typeof s.parent === 'string') &&
@@ -143,10 +146,11 @@ describe('activeFilterCount and clearFilters', () => {
         type: ['bug'],
         priority: ['low'],
         labels: ['l'],
+        project: ['WEB'],
         parent: 'OP-1',
         mine: true,
       }),
-    ).toBe(7);
+    ).toBe(8);
     expect(activeFilterCount({ ...defaultState(), showEpics: true, showArchived: true, drawerWidth: 500 })).toBe(0); // view options are not filters
   });
 
@@ -166,10 +170,10 @@ describe('activeFilterCount and clearFilters', () => {
     );
   });
 
-  it('never counts more than seven', () => {
+  it('never counts more than eight', () => {
     fc.assert(
       fc.property(stateArb, (state) => {
-        expect(activeFilterCount(state)).toBeLessThanOrEqual(7);
+        expect(activeFilterCount(state)).toBeLessThanOrEqual(8);
       }),
       { numRuns: 200 },
     );
@@ -190,6 +194,11 @@ describe('toFilter', () => {
     });
     expect(toFilter({ ...defaultState(), mine: true }, config(''))).toEqual({});
     expect(toFilter({ ...defaultState(), assignee: [UNASSIGNED] }, config('Ana'))).toEqual({ assignee: [UNASSIGNED] });
+  });
+
+  it('passes the projects through, and says nothing when none is chosen', () => {
+    expect(toFilter({ ...defaultState(), project: ['WEB', 'API'] }, config(''))).toEqual({ project: ['WEB', 'API'] });
+    expect(toFilter({ ...defaultState(), project: [] }, config(''))).toEqual({});
   });
 
   it('trims search text for the emptiness check but passes it through unchanged', () => {

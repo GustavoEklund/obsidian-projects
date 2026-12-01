@@ -26,6 +26,38 @@ export interface Popover {
 
 let active: Popover | null = null;
 
+/**
+ * Puts `pop` (position: fixed, already in the document) next to `anchor`: below it, or above when there is more room
+ * there, kept inside the window, and no taller than the room it has (at most `cap` px).
+ */
+export function positionPopover(pop: HTMLElement, anchor: HTMLElement, cap = 360): void {
+  const a = anchor.getBoundingClientRect();
+  const margin = 8;
+  pop.style.maxHeight = '';
+  const width = Math.max(pop.offsetWidth, 200);
+  let left = Math.min(Math.max(margin, a.left), window.innerWidth - width - margin);
+  if (left < margin) left = margin;
+  const below = window.innerHeight - a.bottom - margin;
+  const above = a.top - margin;
+  const flip = below < 220 && above > below;
+  const maxH = Math.max(160, Math.min(cap, flip ? above : below));
+  pop.style.maxHeight = `${maxH}px`;
+  pop.style.left = `${left}px`;
+  pop.style.top = flip ? `${Math.max(margin, a.top - Math.min(maxH, pop.offsetHeight) - 4)}px` : `${a.bottom + 4}px`;
+}
+
+/**
+ * Lets a popover of another kind (the emoji picker) take part in "only one is open at a time": closes the one that is
+ * open, makes `handle` the open one and returns what to call when `handle` closes by itself.
+ */
+export function adoptPopover(handle: Popover): () => void {
+  active?.close();
+  active = handle;
+  return () => {
+    if (active === handle) active = null;
+  };
+}
+
 /** Anchored dropdown with a checklist. Only one is open at a time. */
 export function openPopover(opts: PopoverOptions): Popover {
   active?.close();
@@ -78,21 +110,7 @@ export function openPopover(opts: PopoverOptions): Popover {
     );
   };
 
-  const place = () => {
-    const a = opts.anchor.getBoundingClientRect();
-    const margin = 8;
-    pop.style.maxHeight = '';
-    const width = Math.max(pop.offsetWidth, 200);
-    let left = Math.min(Math.max(margin, a.left), window.innerWidth - width - margin);
-    if (left < margin) left = margin;
-    const below = window.innerHeight - a.bottom - margin;
-    const above = a.top - margin;
-    const flip = below < 220 && above > below;
-    const maxH = Math.max(160, Math.min(360, flip ? above : below));
-    pop.style.maxHeight = `${maxH}px`;
-    pop.style.left = `${left}px`;
-    pop.style.top = flip ? `${Math.max(margin, a.top - Math.min(maxH, pop.offsetHeight) - 4)}px` : `${a.bottom + 4}px`;
-  };
+  const place = () => positionPopover(pop, opts.anchor);
 
   const onPointerDown = (e: PointerEvent) => {
     const target = e.target as Node;

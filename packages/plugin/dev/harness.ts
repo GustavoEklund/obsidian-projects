@@ -1,7 +1,7 @@
 // Browser harness: mounts the real BoardUI on top of a real CardService working on in-memory notes.
 // Only the Obsidian-specific edges (menu, confirm dialog, markdown, note opening) are simulated.
 import { CardService, MemoryStorage, newCardContent } from '@oprojects/core';
-import { SAMPLE_CONFIG, sampleCards } from '../../../scripts/sample';
+import { SAMPLE_CONFIG, sampleCards, sampleProjectBoard } from '../../../scripts/sample';
 import { CardsHost, type Platform } from '../src/host-impl';
 import { setLanguage } from '../src/i18n';
 import { CardStore } from '../src/store';
@@ -107,12 +107,15 @@ const platform: Platform = {
 };
 
 async function boot() {
+  // ?projects=1 shows the same board spread over three projects.
+  const several = new URLSearchParams(location.search).has('projects');
+  const sample = several ? sampleProjectBoard() : { config: SAMPLE_CONFIG, cards: sampleCards() };
+  const { cards } = sample;
   const storage = new MemoryStorage();
-  const cards = sampleCards();
   for (const card of cards) await storage.create(card.path, newCardContent(card));
   const store = new CardStore();
   store.replaceAll(cards);
-  const service = new CardService(storage, SAMPLE_CONFIG, { snapshot: () => store.all() as typeof cards });
+  const service = new CardService(storage, sample.config, { snapshot: () => store.all() as typeof cards });
   const host = new CardsHost(store, () => service, platform);
 
   const pane = el<HTMLDivElement>('pane');

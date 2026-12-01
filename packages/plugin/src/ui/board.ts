@@ -4,6 +4,7 @@ import {
   filterCards,
   groupByColumn,
   isArchivedDone,
+  isMultiProject,
   type BoardConfig,
   type Card,
   type CardType,
@@ -68,6 +69,7 @@ export class BoardUI {
   private pendingReveal: string | null = null;
   private pendingFocus: string | null = null;
   private lastType: CardType = 'task';
+  private lastProject = '';
   private selectedEl: HTMLElement | null = null;
 
   constructor(
@@ -142,9 +144,18 @@ export class BoardUI {
       col.composer = createComposer({
         type: this.lastType,
         onType: (type) => (this.lastType = type),
-        submit: async (title, body, type) => {
+        projects: isMultiProject(config) ? config.projects : [],
+        project: this.projectForNew(config),
+        onProject: (project) => (this.lastProject = project),
+        submit: async (title, body, type, project) => {
           try {
-            const card = await this.host.create({ title, body: body || undefined, type, status: col.id });
+            const card = await this.host.create({
+              title,
+              body: body || undefined,
+              type,
+              status: col.id,
+              project: project || undefined,
+            });
             this.pendingReveal = card.key;
             this.scheduleRender();
           } catch (e) {
@@ -159,6 +170,14 @@ export class BoardUI {
     col.addBtn.hidden = true;
     col.composer.focus();
     col.composer.el.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** The project a new card starts in: the one the board is narrowed to, else the one used last, else the first. */
+  private projectForNew(config: BoardConfig): string {
+    const known = new Set(config.projects.map((p) => p.prefix));
+    const narrowed = this.state.project.filter((p) => known.has(p));
+    if (narrowed.length === 1) return narrowed[0]!;
+    return known.has(this.lastProject) ? this.lastProject : config.projects[0]!.prefix;
   }
 
   openCard(key: string): void {
@@ -211,11 +230,19 @@ export class BoardUI {
     const now = this.host.now();
     this.ensureColumns(config);
 
+    // A project that was removed in the settings cannot stay a filter (it would hide every card).
+    const known = new Set(config.projects.map((p) => p.prefix));
+    if (this.state.project.some((p) => !known.has(p))) {
+      this.state = { ...this.state, project: this.state.project.filter((p) => known.has(p)) };
+      this.onState?.(this.state);
+    }
+    const s = this.state;
+
     const all = this.host.cards();
     this.updateColors(all, config);
     const byKey = new Map(all.map((c) => [c.key, c]));
-    const ctx: CardCtx = { config, byKey, now };
-    const s = this.state;
+    // Every project is on the board (or several of them): each card says which one it is in.
+    const ctx: CardCtx = { config, byKey, now, showProject: isMultiProject(config) && s.project.length !== 1 };
 
     const base = all.filter(
       (c) => (s.showEpics || c.type !== 'epic') && (s.showArchived || !isArchivedDone(c, config, now)),

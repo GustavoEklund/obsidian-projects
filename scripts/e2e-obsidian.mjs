@@ -538,17 +538,20 @@ async function main() {
   );
 
   // ---------- settings (opens in its own window in this build) ----------
-  await page.evaluate(() => {
-    window.app.setting.open();
-    window.app.setting.openTabById('obsidian-projects');
-  });
-  await page.waitForTimeout(1200);
-  const popout = browser
-    .contexts()
-    .flatMap((c) => c.pages())
-    .find((p) => p !== page && p.url() === 'about:blank');
-  const settings = popout ?? page;
-  if (popout) await viewport(popout, 900, 900);
+  const openSettings = async () => {
+    await page.evaluate(() => {
+      window.app.setting.open();
+      window.app.setting.openTabById('obsidian-projects');
+    });
+    await page.waitForTimeout(1200);
+    const popout = browser
+      .contexts()
+      .flatMap((c) => c.pages())
+      .find((p) => p !== page && p.url() === 'about:blank');
+    if (popout) await viewport(popout, 900, 900);
+    return popout ?? page;
+  };
+  let settings = await openSettings();
   await settings.waitForSelector('.op-setting-column');
   await shot(settings, 'settings.png');
   check('settings lists one row per column', (await settings.locator('.op-setting-column').count()) === 4);
@@ -566,18 +569,102 @@ async function main() {
     'removing it restores 4 columns',
     await until(async () => dataJson().board.columns.length === 4 && (await page.locator('.op-col').count()) === 4),
   );
-  const prefix = settings.locator('.setting-item', { hasText: /Project key/ }).locator('input');
-  await prefix.fill('x');
-  await prefix.blur();
-  await page.waitForTimeout(400);
-  check('an invalid project key is rejected', dataJson().board.prefix === 'OP');
-  await prefix.fill('web');
-  await prefix.blur();
+  // ---------- projects ----------
+  const blocks = () => settings.locator('.op-setting-project');
+  check('settings has one block for the project', (await blocks().count()) === 1);
   check(
-    'a valid key is upper-cased, saved, and used by the CLI',
-    (await until(async () => dataJson().board.prefix === 'WEB')) &&
-      cliJson('add', 'Prefix test').key.startsWith('WEB-'),
+    'the key of a project that has cards is locked (it is part of their names)',
+    await blocks().first().locator('.op-setting-project-key').isDisabled(),
   );
+  check(
+    'the project filter is not on the board while there is a single project',
+    await page.locator('.op-pill').first().isHidden(),
+  );
+  await settings.locator('button', { hasText: /Add project/ }).click();
+  check(
+    'adding a project is saved to data.json and seen by the CLI',
+    (await until(async () => dataJson().board.projects.length === 2)) && cliJson('config').projects.length === 2,
+  );
+  check(
+    '…with its own colour and pattern, so it differs from the first at a glance',
+    dataJson().board.projects[1].color !== undefined && dataJson().board.projects[1].pattern !== undefined,
+  );
+  check(
+    '…and the open board gets the project filter',
+    await until(async () => await page.locator('.op-pill').first().isVisible()),
+  );
+  const newKey = () => blocks().nth(1).locator('.op-setting-project-key');
+  await newKey().fill('x');
+  await newKey().blur();
+  await page.waitForTimeout(400);
+  check('an invalid project key is rejected', dataJson().board.projects[1].prefix === 'NEW');
+  await newKey().fill('op');
+  await newKey().blur();
+  await page.waitForTimeout(400);
+  check('a key another project uses is rejected', dataJson().board.projects[1].prefix === 'NEW');
+  await newKey().fill('web');
+  await newKey().blur();
+  check('a valid key is upper-cased and saved', await until(async () => dataJson().board.projects[1].prefix === 'WEB'));
+  const nameOf = () => blocks().nth(1).locator('input[type="text"]').first();
+  await nameOf().fill('Website');
+  await nameOf().blur();
+  check('the name is saved', await until(async () => dataJson().board.projects[1].name === 'Website'));
+  const folderOf = () =>
+    blocks()
+      .nth(1)
+      .locator('.setting-item', { hasText: /Folder/ })
+      .locator('input');
+  await folderOf().fill('/repos/web/docs/');
+  await folderOf().blur();
+  check(
+    'a project can keep its cards in a folder of its own',
+    (await until(async () => dataJson().board.projects[1].folder === 'repos/web/docs')) &&
+      cliJson('config').projects[1].folder === 'repos/web/docs',
+  );
+  const web = cliJson('add', '--project', 'web', 'In its own folder');
+  check(
+    'the CLI creates the card in that folder, under the project key',
+    web.key === 'WEB-1' && web.path === 'repos/web/docs/WEB-1.md',
+    JSON.stringify(web),
+  );
+  check(
+    '…and the open board shows it, with the project named on it',
+    await until(
+      async () =>
+        (await page.locator('[data-key="WEB-1"] .op-card-project').count()) === 1 &&
+        (await page.locator('[data-key="WEB-1"] .op-card-project').textContent()).includes('Website'),
+    ),
+  );
+  check(
+    'a card of the first project says its project too',
+    (await page.locator('[data-key="OP-11"] .op-card-project').count()) === 1,
+  );
+  await shot(settings, 'settings-projects.png');
+  // the board is used in the main window, which closes the settings window: open it again afterwards
+  await page.evaluate(() => window.app.setting.close());
+  await page.locator('.op-pill').first().click();
+  await page.locator('.op-pop-item', { hasText: 'Website' }).click();
+  check(
+    'the project filter narrows the board to that project',
+    await until(async () => (await page.locator('.op-card').count()) === 1),
+  );
+  check('…and the card stops repeating the project name', (await page.locator('.op-card-project').count()) === 0);
+  await page.keyboard.press('Escape');
+  await page.locator('.op-link-btn', { hasText: /Clear/ }).click();
+  check(
+    'clearing the filter brings every project back',
+    await until(async () => (await page.locator('.op-card').count()) > 1),
+  );
+  settings = await openSettings();
+  await settings.waitForSelector('.op-setting-project');
+  await blocks().nth(1).locator('.extra-setting-button').last().click();
+  // a project with cards asks first; the modal may open in either window
+  await clickInAnyWindow('.modal button.mod-warning');
+  check(
+    'removing a project asks first, then takes it out of data.json',
+    await until(async () => dataJson().board.projects.length === 1),
+  );
+  check('…and its cards stay in the vault, in their folder', note('repos/web/docs/WEB-1.md').includes('key: WEB-1'));
   await page.evaluate(() => window.app.setting.close());
 
   // ---------- real light theme ----------

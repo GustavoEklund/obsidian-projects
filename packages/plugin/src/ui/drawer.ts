@@ -2,7 +2,9 @@ import {
   CARD_TYPES,
   PRIORITIES,
   displayColumn,
+  isMultiProject,
   normalizeLabels,
+  projectOf,
   toggleTask,
   type Card,
   type CardPatch,
@@ -11,7 +13,7 @@ import { t, timeAgo } from '../i18n';
 import { autosize, debounce, h } from './dom';
 import { icon } from './icons';
 import type { BoardHost } from './host';
-import { typeBadge } from './card-view';
+import { applyProjectColor, projectLabel, typeBadge } from './card-view';
 import { CommentsPanel } from './comments';
 
 let uid = 0;
@@ -392,7 +394,14 @@ export class Drawer {
     const idEl = this.head.querySelector('.op-drawer-id')!;
     this.keyBtn.textContent = card.key;
     this.keyBtn.title = t('action.copyKey');
-    idEl.replaceChildren(typeBadge(card.type, 18), this.keyBtn);
+    // With several projects the panel says which one the card is in (in words and in its colour).
+    const project = isMultiProject(config) ? projectOf(config, card.key) : undefined;
+    idEl.replaceChildren(
+      ...[typeBadge(card.type, 18), this.keyBtn, project ? projectLabel(project, 'op-drawer-project') : null].filter(
+        (n): n is HTMLElement => n !== null,
+      ),
+    );
+    applyProjectColor(this.el, project);
 
     this.setIdle(this.title, card.title);
     autosize(this.title);
