@@ -8,6 +8,6 @@
     "@oprojects/core": "*"
   },
   "devDependencies": {
-    "obsidian": "latest"
+    "obsidian": "^1.16.0"
   }
 }
